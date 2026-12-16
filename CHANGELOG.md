@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+TV display support (the Home Kiosk TV screensaver app):
+
+- TV settings: `background_style` (`select`: `ATMOSPHERIC`, `AURORA`, `MINIMAL`; default `ATMOSPHERIC`) and `weather_entity` (`text`: empty or a `weather.*` entity id; default `weather.home`). The TV `photo_interval` setting is removed.
+- TV pairing endpoint `POST /api/home_kiosk/pair` (`start`, `poll`, `cancel`): LAN only, unauthenticated, rate limited per client IP, single-use 6-digit codes valid for 5 minutes, at most 3 open pairings. The long-lived token is handed to the TV once, for a dedicated read-only `Home Kiosk TV` user.
+- Admin WebSocket commands `home_kiosk/pair_pending`, `home_kiosk/pair_approve` and `home_kiosk/pair_cancel_all`.
+- **Pair a display** section in the admin sidebar panel.
+- `API_VERSION` stays `1`.
+
 ## 0.2.0
 
 Full code rebrand from **Kitchen Kiosk** (`kitchen_kiosk`) to **Home Kiosk** (`home_kiosk`):
