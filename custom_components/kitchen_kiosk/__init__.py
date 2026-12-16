@@ -24,8 +24,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Stop the purge timer and drop the store. A pending save still completes."""
+    """Stop the purge timer, flush any pending save and drop the store."""
     store: KioskStore | None = hass.data.pop(DOMAIN, None)
     if store is not None:
-        store.async_shutdown()
+        await store.async_shutdown()
     return True

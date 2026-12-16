@@ -124,7 +124,7 @@ async def test_delete_is_tombstone_then_purged_after_30_days(hass, freezer):
     # The tombstone travels in the change log so offline devices learn of it.
     assert any(
         c["type"] == "family_date" and c["item"]["id"] == asha and c["item"]["deleted"]
-        for c in store.changes_since(1)
+        for c in store.changes_since(1, store.epoch)
     )
 
     # Deleting again, or deleting an id that is already gone, is a harmless no-op.
@@ -240,13 +240,13 @@ async def test_limits_500_dates_100_edits(hass):
 
 async def test_changes_since_and_gap_returns_none(hass):
     store = await _store(hass)
-    assert store.changes_since(0) == []
+    assert store.changes_since(0, store.epoch) == []
 
     asha = new_id()
     await store.async_apply([_upsert(id=asha)], WRITER)
     await store.async_apply([{"op": const.OP_SET_DIET, "value": "vegan"}], WRITER)
 
-    changes = store.changes_since(0)
+    changes = store.changes_since(0, store.epoch)
     assert [c["revision"] for c in changes] == [1, 2]
     assert changes[0]["type"] == "family_date"
     assert changes[0]["item"]["id"] == asha
@@ -256,11 +256,11 @@ async def test_changes_since_and_gap_returns_none(hass):
         "value": "vegan",
         "updated_at": changes[1]["updated_at"],
     }
-    assert store.changes_since(1) == changes[1:]
-    assert store.changes_since(2) == []
+    assert store.changes_since(1, store.epoch) == changes[1:]
+    assert store.changes_since(2, store.epoch) == []
     # A revision from the future (e.g. after a storage reset) needs a snapshot.
-    assert store.changes_since(3) is None
-    assert store.changes_since(-1) is None
+    assert store.changes_since(3, store.epoch) is None
+    assert store.changes_since(-1, store.epoch) is None
 
     # Changes are copies: mutating them never touches the store.
     changes[0]["item"]["name"] = "Changed"
@@ -270,9 +270,9 @@ async def test_changes_since_and_gap_returns_none(hass):
     ids = [new_id() for _ in range(100)]
     for _ in range(11):
         await store.async_apply([_upsert(id=i) for i in ids], WRITER)
-    assert store.changes_since(0) is None
-    assert store.changes_since(1) is None
-    latest = store.changes_since(store.revision - 1)
+    assert store.changes_since(0, store.epoch) is None
+    assert store.changes_since(1, store.epoch) is None
+    latest = store.changes_since(store.revision - 1, store.epoch)
     assert len(latest) == 100
 
 
@@ -302,10 +302,17 @@ async def test_saved_and_reloaded(hass, hass_storage, freezer):
 
     reloaded = await _store(hass)
     assert reloaded.revision == store.revision
-    assert reloaded.snapshot() == store.snapshot()
+    before, after = store.snapshot(), reloaded.snapshot()
+    # A fresh epoch on every load; everything else is the same.
+    assert before.pop("epoch") == store.epoch
+    assert after.pop("epoch") == reloaded.epoch
+    assert reloaded.epoch != store.epoch
+    assert after == before
+    # A client from before the restart always takes a snapshot, even at the same revision.
+    assert reloaded.changes_since(store.revision, store.epoch) is None
     # The change log is memory only: anything before the restart needs a snapshot.
-    assert reloaded.changes_since(store.revision) == []
-    assert reloaded.changes_since(store.revision - 1) is None
+    assert reloaded.changes_since(store.revision, reloaded.epoch) == []
+    assert reloaded.changes_since(store.revision - 1, reloaded.epoch) is None
 
 
 async def test_register_creates_then_updates_last_seen(hass, freezer):
@@ -325,7 +332,10 @@ async def test_register_creates_then_updates_last_seen(hass, freezer):
 
     freezer.move_to("2026-12-16T09:30:00+00:00")
     await store.async_set_device_settings(kiosk_id, {"voice_enabled": True})
+    assert store.revision == 2
     again = await store.async_register(kiosk_id, "kiosk", "1.5.0")
+    # A version change is a real change: one bump.
+    assert store.revision == 3
     assert again.name == "Kitchen"
     assert again.settings["voice_enabled"] is True
     assert again.last_seen == "2026-12-16T09:30:00+00:00"
@@ -358,7 +368,7 @@ async def test_register_creates_then_updates_last_seen(hass, freezer):
     rev = await store.async_remove_device(kiosk_id)
     assert rev == before + 2
     assert store.snapshot()["devices"] == []
-    assert store.changes_since(before + 1)[-1] == {
+    assert store.changes_since(before + 1, store.epoch)[-1] == {
         "revision": before + 2,
         "type": "device_removed",
         "device_id": kiosk_id,
@@ -412,7 +422,7 @@ async def test_catalogue_publish_replaces_list_keeps_toggles(hass):
     assert [c["id"] for c in snap["catalogue"]] == ["diwali", "republic_day"]
     # The dropped id keeps its toggle in case it returns.
     assert snap["toggles"]["festival"]["holi"]["on"] is False
-    assert store.changes_since(2) == [
+    assert store.changes_since(2, store.epoch) == [
         {"revision": 3, "type": "catalogue", "items": second}
     ]
 
@@ -454,3 +464,229 @@ async def test_data_views_are_read_only(hass):
     snap["family_dates"][0]["name"] = "Changed"
     assert _dates(store)[date_item()["id"]]["name"] == "Asha"
     assert store.data["revision"] == 1
+
+
+async def test_register_is_a_heartbeat(hass, hass_storage, freezer):
+    freezer.move_to("2026-12-16T08:00:00+00:00")
+    store = await _store(hass)
+    calls = []
+    store.async_add_listener(lambda: calls.append(store.revision))
+    kiosk_id = new_id()
+
+    # New device: one bump.
+    await store.async_register(kiosk_id, "kiosk", "1.4.0")
+    assert store.revision == 1
+    assert len(store.changes_since(0, store.epoch)) == 1
+
+    # Reconnects with the same version: last_seen moves, the revision and log do not.
+    for minutes in (1, 2, 3):
+        freezer.move_to(f"2026-12-16T08:0{minutes}:00+00:00")
+        device = await store.async_register(kiosk_id, "kiosk", "1.4.0")
+        assert device.last_seen == f"2026-12-16T08:0{minutes}:00+00:00"
+    assert store.revision == 1
+    assert len(store.changes_since(0, store.epoch)) == 1
+    assert calls == [1]
+    assert store.snapshot()["devices"][0]["last_seen"] == "2026-12-16T08:03:00+00:00"
+
+    # last_seen is still saved.
+    await _flush_save(hass, freezer)
+    saved = hass_storage[const.STORAGE_KEY]["data"]
+    assert saved["devices"][0]["last_seen"] == "2026-12-16T08:03:00+00:00"
+    assert saved["revision"] == 1
+
+    # A None version never overwrites a known one, and is not a change.
+    device = await store.async_register(kiosk_id, "kiosk", None)
+    assert device.app_version == "1.4.0"
+    assert store.revision == 1
+
+    # A version change bumps once.
+    device = await store.async_register(kiosk_id, "kiosk", "1.5.0")
+    assert device.app_version == "1.5.0"
+    assert store.revision == 2
+    assert calls == [1, 2]
+    assert store.changes_since(1, store.epoch)[0]["device"]["app_version"] == "1.5.0"
+
+
+async def test_epoch_changes_on_reload(hass, freezer):
+    store = await _store(hass)
+    await store.async_apply([{"op": const.OP_SET_DIET, "value": "vegan"}], WRITER)
+    assert isinstance(store.epoch, str) and len(store.epoch) >= 16
+    assert store.snapshot()["epoch"] == store.epoch
+    assert store.changes_since(0, store.epoch) is not None
+    assert store.changes_since(0, "some-other-epoch") is None
+    assert store.changes_since(0, None) is None
+
+    await _flush_save(hass, freezer)
+    reloaded = await _store(hass)
+    assert reloaded.revision == 1
+    assert reloaded.epoch != store.epoch
+    assert reloaded.changes_since(1, store.epoch) is None
+    assert reloaded.changes_since(1, reloaded.epoch) == []
+
+
+async def test_changes_since_rejects_non_int_revision(hass):
+    store = await _store(hass)
+    for bad in ("1", 1.0, None, True):
+        with pytest.raises(ValueError):
+            store.changes_since(bad, store.epoch)
+
+
+async def test_log_floor_boundary_and_partial_eviction(hass):
+    store = await _store(hass)
+    ids = [new_id() for _ in range(100)]
+    # Revisions 1..10, 100 records each: exactly 1,000, nothing evicted yet.
+    for _ in range(10):
+        await store.async_apply([_upsert(id=i) for i in ids], WRITER)
+    assert len(store.changes_since(0, store.epoch)) == 1000
+
+    # Revision 11 evicts all of revision 1: the floor is 1.
+    await store.async_apply([_upsert(id=i) for i in ids], WRITER)
+    assert store.changes_since(0, store.epoch) is None
+    at_floor = store.changes_since(1, store.epoch)
+    assert len(at_floor) == 1000
+    assert at_floor[0]["revision"] == 2
+
+    # Revision 12 (50 records) evicts half of revision 2: a client at 1 would miss some.
+    await store.async_apply([_upsert(id=i) for i in ids[:50]], WRITER)
+    assert store.changes_since(1, store.epoch) is None
+    at_floor = store.changes_since(2, store.epoch)
+    assert len(at_floor) == 950
+    assert {c["revision"] for c in at_floor} == set(range(3, 13))
+
+
+async def test_toggle_cap_300_per_scope(hass):
+    store = await _store(hass)
+    for start in (0, 100, 200):
+        result = await store.async_apply(
+            [
+                {"op": const.OP_SET_TOGGLE, "scope": "festival", "id": f"f{i}", "on": True}
+                for i in range(start, start + 100)
+            ],
+            WRITER,
+        )
+        assert result.rejected == []
+    result = await store.async_apply(
+        [
+            {"op": const.OP_SET_TOGGLE, "scope": "festival", "id": "f300", "on": True},
+            {"op": const.OP_SET_TOGGLE, "scope": "festival", "id": "f0", "on": False},
+            {"op": const.OP_SET_TOGGLE, "scope": "holiday", "id": "f300", "on": True},
+        ],
+        WRITER,
+    )
+    assert result.rejected == [{"index": 0, "reason": "too_many_toggles"}]
+    toggles = store.snapshot()["toggles"]
+    assert "f300" not in toggles["festival"]
+    assert toggles["festival"]["f0"]["on"] is False
+    assert toggles["holiday"]["f300"]["on"] is True
+
+
+async def test_apply_refuses_deleted_flag_unknown_fields_and_non_list(hass):
+    store = await _store(hass)
+    result = await store.async_apply(
+        [
+            _upsert(deleted=True),
+            {**_upsert(), "extra": 1},
+            _upsert(colour="red"),
+            {"op": const.OP_SET_TOGGLE, "scope": "art", "id": "holi", "on": True, "x": 1},
+            {"op": const.OP_SET_DIET, "value": "vegan", "x": 1},
+        ],
+        WRITER,
+    )
+    assert result.rejected == [
+        {"index": 0, "reason": "invalid_deleted"},
+        {"index": 1, "reason": "unknown_field"},
+        {"index": 2, "reason": "unknown_field"},
+        {"index": 3, "reason": "unknown_field"},
+        {"index": 4, "reason": "unknown_field"},
+    ]
+    assert store.revision == 0
+
+    for bad in ({"op": const.OP_SET_DIET, "value": "vegan"}, None, "edits"):
+        with pytest.raises(vol.Invalid) as err:
+            await store.async_apply(bad, WRITER)
+        assert str(err.value) == "invalid_edits"
+    assert store.revision == 0
+
+
+async def test_stored_dates_capped_at_1000_with_tombstones(hass):
+    store = await _store(hass)
+    # 500 live, then delete them all and add 500 more: 1,000 stored.
+    first = [new_id() for _ in range(500)]
+    for chunk in range(5):
+        await store.async_apply([_upsert(id=i) for i in first[chunk * 100:(chunk + 1) * 100]], WRITER)
+    for chunk in range(5):
+        await store.async_apply(
+            [{"op": const.OP_DELETE_DATE, "id": i} for i in first[chunk * 100:(chunk + 1) * 100]],
+            WRITER,
+        )
+    for _ in range(5):
+        result = await store.async_apply([_upsert(id=new_id()) for _ in range(100)], WRITER)
+        assert result.rejected == []
+    assert len(store.family_dates) == 1000
+
+    # A delete frees a live slot, but the tombstone still counts toward 1,000.
+    live = next(d.id for d in store.family_dates if not d.deleted)
+    await store.async_apply([{"op": const.OP_DELETE_DATE, "id": live}], WRITER)
+    result = await store.async_apply([_upsert(id=new_id())], WRITER)
+    assert result.rejected == [{"index": 0, "reason": "limit_exceeded"}]
+    assert len(store.family_dates) == 1000
+
+    # Reviving a tombstone does not add a row, so it is allowed.
+    result = await store.async_apply([_upsert(id=first[0])], WRITER)
+    assert result.rejected == []
+
+
+async def test_purge_exact_30_day_boundary(hass, freezer):
+    freezer.move_to("2026-12-01T08:00:00+00:00")
+    store = await _store(hass)
+    asha = new_id()
+    await store.async_apply([_upsert(id=asha)], WRITER)
+    await store.async_apply([{"op": const.OP_DELETE_DATE, "id": asha}], WRITER)
+
+    exactly = dt_util.parse_datetime("2026-12-31T08:00:00+00:00")
+    assert store.purge_tombstones(exactly) == 0
+    assert asha in _dates(store)
+    assert store.purge_tombstones(exactly + timedelta(microseconds=1)) == 1
+    assert asha not in _dates(store)
+
+
+async def test_raising_listener_does_not_stop_others(hass, caplog):
+    store = await _store(hass)
+    calls = []
+
+    def boom() -> None:
+        raise RuntimeError("listener broke")
+
+    store.async_add_listener(boom)
+    store.async_add_listener(lambda: calls.append(store.revision))
+    result = await store.async_apply([{"op": const.OP_SET_DIET, "value": "vegan"}], WRITER)
+    assert result.revision == 1
+    assert calls == [1]
+    assert "listener failed" in caplog.text
+
+
+async def test_device_commits_notify_listeners(hass):
+    store = await _store(hass)
+    calls = []
+    store.async_add_listener(lambda: calls.append(store.revision))
+    kiosk_id = new_id()
+    await store.async_register(kiosk_id, "kiosk", "1.0")
+    await store.async_set_device_settings(kiosk_id, {"mic_corner": "LEFT"})
+    await store.async_rename_device(kiosk_id, "Counter")
+    await store.async_remove_device(kiosk_id)
+    assert calls == [1, 2, 3, 4]
+
+
+async def test_unload_flushes_pending_save(hass, hass_storage):
+    store = await _store(hass)
+    store.async_start_daily_purge()
+    await store.async_apply([{"op": const.OP_SET_DIET, "value": "jain"}], WRITER)
+    # No time passes: the delayed save has not run yet.
+    assert const.STORAGE_KEY not in hass_storage
+
+    await store.async_shutdown()
+    assert hass_storage[const.STORAGE_KEY]["data"]["diet"]["value"] == "jain"
+
+    reloaded = await _store(hass)
+    assert reloaded.snapshot()["diet"]["value"] == "jain"
+    assert reloaded.revision == 1

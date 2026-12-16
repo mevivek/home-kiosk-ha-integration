@@ -104,3 +104,32 @@ def test_diet_options():
         "vegan",
     )
     assert const.DEFAULT_DIET == "not_set"
+
+
+def test_name_rejects_format_and_separator_characters_but_keeps_joiners():
+    for bad in ("As‮ha", "As ha", "As ha", "As\x00ha", "As﻿ha", "As​ha"):
+        with pytest.raises(vol.Invalid) as err:
+            models.validate_family_date(date_item(name=bad))
+        assert str(err.value) == "invalid_name"
+    # Devanagari needs ZWJ (U+200D) and ZWNJ (U+200C).
+    with_zwj = "अनु‍ज"
+    assert models.validate_family_date(date_item(name=with_zwj)).name == with_zwj
+    with_zwnj = "क‌ष"
+    assert models.validate_family_date(date_item(name=with_zwnj)).name == with_zwnj
+    # The same rule covers device names.
+    with pytest.raises(vol.Invalid):
+        models.validate_device_name("Kitchen‮")
+    assert models.validate_device_name("रसोई‍") == "रसोई‍"
+
+
+def test_upsert_with_deleted_true_is_refused():
+    with pytest.raises(vol.Invalid) as err:
+        models.validate_family_date(date_item(deleted=True))
+    assert str(err.value) == "invalid_deleted"
+    assert models.validate_family_date(date_item(deleted=False)).deleted is False
+
+
+def test_unknown_field_reason():
+    with pytest.raises(vol.Invalid) as err:
+        models.validate_family_date(date_item(colour="red"))
+    assert str(err.value) == "unknown_field"

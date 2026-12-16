@@ -27,6 +27,8 @@ PURGE_INTERVAL: Final = timedelta(days=1)
 
 # Limits.
 MAX_FAMILY_DATES: Final = 500
+# Live dates plus tombstones kept in storage.
+MAX_STORED_DATES: Final = 1000
 MAX_CATALOGUE: Final = 300
 MAX_EDITS_PER_APPLY: Final = 100
 MAX_DEVICES: Final = 20

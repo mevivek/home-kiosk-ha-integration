@@ -4,6 +4,11 @@ Everything is kept in `.storage/kitchen_kiosk`. Home Assistant stamps every
 applied change with its own clock, and the last change to reach it wins.
 Deleted family dates stay as tombstones for 30 days.
 
+Clients resume with `changes_since(revision, epoch)`. The epoch is a random
+token made fresh on every load: the change log lives in memory only, and a
+crash before a delayed save can even take the revision backwards, so a client
+holding another epoch always takes a full snapshot.
+
 Never log names, dates or tokens here: ids and counts only.
 """
 
@@ -15,6 +20,7 @@ import copy
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 import logging
+import secrets
 from types import MappingProxyType
 from typing import Any
 
@@ -36,6 +42,7 @@ from .const import (
     MAX_DEVICES,
     MAX_EDITS_PER_APPLY,
     MAX_FAMILY_DATES,
+    MAX_STORED_DATES,
     OP_DELETE_DATE,
     OP_SET_DIET,
     OP_SET_TOGGLE,
@@ -111,6 +118,9 @@ class KioskStore:
         # Memory only. Revisions at or below the floor are no longer replayable.
         self._changes: deque[dict[str, Any]] = deque()
         self._log_floor = 0
+        self._epoch = secrets.token_hex(16)
+        # True while a change waits for the delayed save.
+        self._dirty = False
         self._listeners: list[Callable[[], None]] = []
         self._cancel_purge: CALLBACK_TYPE | None = None
 
@@ -135,9 +145,10 @@ class KioskStore:
                 item["device_id"]: Device(**item) for item in saved.get("devices", [])
             }
             self._rejections = dict(saved.get("rejections", {}))
-        # The change log did not survive the restart.
+        # The change log did not survive the restart: new epoch, empty log.
         self._changes.clear()
         self._log_floor = self._revision
+        self._epoch = secrets.token_hex(16)
         _LOGGER.debug(
             "Loaded revision %d: %d dates, %d devices",
             self._revision,
@@ -147,6 +158,8 @@ class KioskStore:
         self.purge_tombstones(dt_util.utcnow())
 
     def _data_to_save(self) -> dict[str, Any]:
+        # Called by Store when it writes, so the pending change is now saved.
+        self._dirty = False
         return {
             "revision": self._revision,
             "family_dates": [d.as_dict() for d in self._dates.values()],
@@ -159,6 +172,7 @@ class KioskStore:
 
     @callback
     def _schedule_save(self) -> None:
+        self._dirty = True
         self._store.async_delay_save(self._data_to_save, SAVE_DELAY_SECONDS)
 
     # ------------------------------------------------------------------ views
@@ -167,6 +181,11 @@ class KioskStore:
     def revision(self) -> int:
         """The current revision; it goes up once per accepted change."""
         return self._revision
+
+    @property
+    def epoch(self) -> str:
+        """A random token made fresh on every load. Pass it back to changes_since."""
+        return self._epoch
 
     @property
     def data(self) -> MappingProxyType[str, Any]:
@@ -192,6 +211,7 @@ class KioskStore:
         """Everything a client needs for a full resync (a deep copy)."""
         return {
             "api_version": API_VERSION,
+            "epoch": self._epoch,
             "revision": self._revision,
             "family_dates": [d.as_dict() for d in self._dates.values()],
             "catalogue": copy.deepcopy(self._catalogue),
@@ -200,8 +220,18 @@ class KioskStore:
             "devices": [d.as_dict() for d in self._devices.values()],
         }
 
-    def changes_since(self, revision: int) -> list[dict[str, Any]] | None:
-        """Changes after `revision`, or None when the client must take a snapshot."""
+    def changes_since(self, revision: int, epoch: str | None) -> list[dict[str, Any]] | None:
+        """Changes after `revision` in this `epoch`, or None when the client must take a snapshot.
+
+        None when the epoch is not this load's (the client is from before a
+        restart), when the revision is older than the kept log, or when it is
+        newer than the current revision. Raises ValueError if `revision` is
+        not an int.
+        """
+        if isinstance(revision, bool) or not isinstance(revision, int):
+            raise ValueError("revision must be an int")
+        if epoch != self._epoch:
+            return None
         if revision < self._log_floor or revision > self._revision:
             return None
         return [copy.deepcopy(c) for c in self._changes if c["revision"] > revision]
@@ -294,6 +324,9 @@ class KioskStore:
         _check_keys(edit, {"op", "date"})
         item = validate_family_date(edit.get("date"))
         existing = self._dates.get(item.id)
+        if existing is None and len(self._dates) >= MAX_STORED_DATES:
+            # Live dates plus tombstones: bounds storage under create/delete churn.
+            raise vol.Invalid("limit_exceeded")
         if existing is None or existing.deleted:
             live = sum(1 for d in self._dates.values() if not d.deleted)
             if live >= MAX_FAMILY_DATES:
@@ -368,7 +401,13 @@ class KioskStore:
     async def async_register(
         self, device_id: str, kind: str, app_version: str | None
     ) -> Device:
-        """Create a device with default settings and name, or update its last_seen."""
+        """Create a device with default settings and name, or record a heartbeat.
+
+        A known device with an unchanged version only moves `last_seen`: that is
+        saved but is not a new revision, so reconnects never flood subscribers
+        or the change log. A new device or a changed version is one revision.
+        A None version never overwrites a known one.
+        """
         validate_uuid4(device_id)
         validate_device_kind(kind)
         app_version = validate_app_version(app_version)
@@ -377,6 +416,11 @@ class KioskStore:
         if existing is not None:
             if existing.kind != kind:
                 raise KioskStoreError("device_kind_mismatch")
+            if app_version is None or app_version == existing.app_version:
+                device = replace(existing, last_seen=now)
+                self._devices[device_id] = device
+                self._schedule_save()
+                return device
             device = replace(existing, last_seen=now, app_version=app_version)
         else:
             if len(self._devices) >= MAX_DEVICES:
@@ -444,12 +488,18 @@ class KioskStore:
                 self.hass, self.purge_tombstones, PURGE_INTERVAL
             )
 
-    @callback
-    def async_shutdown(self) -> None:
-        """Stop the daily purge. Safe to call more than once."""
+    async def async_shutdown(self) -> None:
+        """Stop the daily purge and write any pending change now.
+
+        Flushing here means an unload followed by a reload never reads stale
+        data. Safe to call more than once.
+        """
         if self._cancel_purge is not None:
             self._cancel_purge()
             self._cancel_purge = None
+        if self._dirty:
+            # async_save also cancels the pending delayed write.
+            await self._store.async_save(self._data_to_save())
 
     @callback
     def purge_tombstones(self, now: datetime) -> int:

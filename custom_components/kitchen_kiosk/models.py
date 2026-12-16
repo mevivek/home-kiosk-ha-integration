@@ -125,15 +125,26 @@ def _one_of(options: tuple[str, ...], code: str):
     return check
 
 
+# Control (Cc), format (Cf, e.g. U+202E bidi override) and line/paragraph
+# separators (Zl, Zp) are refused. ZWNJ and ZWJ are format characters that
+# Devanagari spelling needs, so they stay allowed.
+_BANNED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+_ALLOWED_FORMAT_CHARS = frozenset({"\u200c", "\u200d"})
+
+
+def _bad_char(ch: str) -> bool:
+    return ch not in _ALLOWED_FORMAT_CHARS and unicodedata.category(ch) in _BANNED_CATEGORIES
+
+
 def _text(max_len: int, code: str):
-    """1..max_len characters, not blank, no control characters."""
+    """1..max_len characters, not blank, no control, format or separator characters."""
 
     def check(value: Any) -> str:
         if (
             not isinstance(value, str)
             or not 1 <= len(value) <= max_len
             or not value.strip()
-            or any(unicodedata.category(ch) == "Cc" for ch in value)
+            or any(_bad_char(ch) for ch in value)
         ):
             raise vol.Invalid(code)
         return value
@@ -197,15 +208,21 @@ def _short_reason(err: vol.Invalid) -> str:
     """The first error's code; voluptuous adds paths and values we do not want."""
     if isinstance(err, vol.MultipleInvalid):
         err = err.errors[0]
-    if err.error_message in ("extra keys not allowed",):
-        return "unknown_field"
     if err.error_message.startswith("required key not provided"):
         return "missing_field"
     return err.error_message
 
 
 def run_schema(schema: vol.Schema, data: Any) -> Any:
-    """Run a schema, re-raising any error as one short code."""
+    """Run a dict schema, re-raising any error as one short code.
+
+    Unknown keys are checked first: voluptuous words that error differently
+    across versions ("extra keys not allowed", "not a valid option").
+    """
+    if isinstance(data, dict) and isinstance(schema.schema, dict):
+        known = {getattr(key, "schema", key) for key in schema.schema}
+        if set(data) - known:
+            raise vol.Invalid("unknown_field")
     try:
         return schema(data)
     except vol.Invalid as err:
