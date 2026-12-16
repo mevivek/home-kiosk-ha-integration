@@ -13,11 +13,14 @@ from .const import API_VERSION, CONF_WRITER_USER_IDS, DOMAIN
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
-    store = hass.data[DOMAIN][entry.entry_id]
+    store = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if store is None:
+        return {"api_version": API_VERSION, "loaded": False}
     snap = store.snapshot()
     dates = store.family_dates
     return {
         "api_version": API_VERSION,
+        "loaded": True,
         "revision": store.revision,
         "writer_count": len(entry.options.get(CONF_WRITER_USER_IDS, [])),
         "counts": {

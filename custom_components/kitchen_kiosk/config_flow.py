@@ -24,6 +24,8 @@ async def _eligible_users(hass: HomeAssistant) -> list[tuple[str, str]]:
 
 
 def _schema(users: list[tuple[str, str]], default: list[str]) -> vol.Schema:
+    # Stored ids of users who are gone, inactive or system are dropped from the
+    # default here; they leave the options for good on the next save.
     allowed = {uid for uid, _ in users}
     return vol.Schema(
         {

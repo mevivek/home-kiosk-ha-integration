@@ -9,7 +9,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.kitchen_kiosk.const import API_VERSION, DOMAIN
 from custom_components.kitchen_kiosk.diagnostics import async_get_config_entry_diagnostics
 
-from .common import date_item
+from .common import date_item, new_id
 
 
 async def test_diagnostics_has_counts_no_names(hass):
@@ -24,6 +24,14 @@ async def test_diagnostics_has_counts_no_names(hass):
         user_id="u-1",
     )
     assert result.rejected == []
+    doomed = new_id()
+    await store.async_apply(
+        [{"op": "upsert_date", "date": date_item(id=doomed, name="Ravi", month=8, day=3)}],
+        user_id="u-1",
+    )
+    result = await store.async_apply([{"op": "delete_date", "id": doomed}], user_id="u-1")
+    assert result.rejected == []
+    await store.async_register(new_id(), "kiosk", "1.0.0")
 
     out = await async_get_config_entry_diagnostics(hass, entry)
     text = json.dumps(out, default=str)
@@ -33,5 +41,14 @@ async def test_diagnostics_has_counts_no_names(hass):
     assert "u-1" not in text
     assert out["api_version"] == API_VERSION
     assert out["counts"]["family_dates"] == 1
-    assert out["counts"]["devices"] == 0
+    assert out["counts"]["family_date_tombstones"] == 1
+    assert out["counts"]["devices"] == 1
+    assert "Ravi" not in text
     assert out["writer_count"] == 1
+
+
+async def test_diagnostics_when_not_loaded(hass):
+    entry = MockConfigEntry(domain=DOMAIN, options={})
+    entry.add_to_hass(hass)
+    out = await async_get_config_entry_diagnostics(hass, entry)
+    assert out == {"api_version": API_VERSION, "loaded": False}

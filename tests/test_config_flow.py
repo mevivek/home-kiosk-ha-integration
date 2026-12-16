@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import pytest
 from homeassistant import config_entries
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.kitchen_kiosk.const import DOMAIN
@@ -30,6 +31,11 @@ async def _start(hass):
 def _option_values(result):
     selector = result["data_schema"].schema[WRITERS]
     return [o["value"] for o in selector.config["options"]]
+
+
+def _default(result):
+    key = next(k for k in result["data_schema"].schema if k == WRITERS)
+    return key.default()
 
 
 async def test_single_instance(hass):
@@ -73,6 +79,7 @@ async def test_options_lists_non_system_users_only(hass):
     assert asha.id in values and ravi.id in values
     assert system.id not in values
     assert inactive.id not in values
+    assert _default(result) == [ravi.id]
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {WRITERS: [asha.id]}
@@ -86,14 +93,23 @@ async def test_options_rejects_system_user_id(hass):
     entry = MockConfigEntry(domain=DOMAIN, options={WRITERS: []})
     entry.add_to_hass(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    try:
-        result = await hass.config_entries.options.async_configure(
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
             result["flow_id"], {WRITERS: [system.id]}
         )
-    except Exception:  # noqa: BLE001 - schema validation error type varies
-        return
-    assert result["type"] is FlowResultType.FORM
     assert entry.options[WRITERS] == []
+
+
+async def test_options_default_drops_deleted_user(hass):
+    asha = await _add_user(hass, "Asha")
+    gone = await _add_user(hass, "Gone")
+    entry = MockConfigEntry(domain=DOMAIN, options={WRITERS: [asha.id, gone.id]})
+    entry.add_to_hass(hass)
+    await hass.auth.async_remove_user(gone)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert gone.id not in _option_values(result)
+    assert _default(result) == [asha.id]
 
 
 async def test_unload_and_reload(hass):
