@@ -25,6 +25,14 @@ const PHOTO_INTERVALS = [
   ["DAILY", "Daily"],
 ];
 
+const BACKGROUND_STYLES = [
+  ["ATMOSPHERIC", "Atmospheric"],
+  ["AURORA", "Ambient aurora"],
+  ["MINIMAL", "Minimal gradient"],
+];
+
+const WEATHER_ENTITY_MAX = 80;
+
 const MIC_CORNERS = [
   ["LEFT", "Bottom left"],
   ["RIGHT", "Bottom right"],
@@ -696,22 +704,22 @@ class HomeKioskPanel extends HTMLElement {
 
       const settings = d.settings || {};
       const controls = el("div", "form-grid");
-      const intField = el("label", "field");
-      intField.appendChild(el("span", null, "Photo interval"));
-      const intSel = el("select");
-      for (const [val, label] of PHOTO_INTERVALS) {
-        const opt = el("option", null, label);
-        opt.value = val;
-        intSel.appendChild(opt);
-      }
-      intSel.value = settings.photo_interval || "DAILY";
-      intSel.addEventListener("change", () => {
-        this._saveDeviceSetting(d.device_id, { photo_interval: intSel.value });
-      });
-      intField.appendChild(intSel);
-      controls.appendChild(intField);
-
       if (d.kind === "kiosk") {
+        const intField = el("label", "field");
+        intField.appendChild(el("span", null, "Photo interval"));
+        const intSel = el("select");
+        for (const [val, label] of PHOTO_INTERVALS) {
+          const opt = el("option", null, label);
+          opt.value = val;
+          intSel.appendChild(opt);
+        }
+        intSel.value = settings.photo_interval || "DAILY";
+        intSel.addEventListener("change", () => {
+          this._saveDeviceSetting(d.device_id, { photo_interval: intSel.value });
+        });
+        intField.appendChild(intSel);
+        controls.appendChild(intField);
+
         const startField = el("label", "field");
         startField.appendChild(el("span", null, "Night starts"));
         const startIn = el("input");
@@ -756,6 +764,33 @@ class HomeKioskPanel extends HTMLElement {
         voiceLbl.append(voiceCb, el("span", null, "Voice assistant"));
 
         controls.append(startField, endField, cornerField, voiceLbl);
+      } else if (d.kind === "tv") {
+        const styleField = el("label", "field");
+        styleField.appendChild(el("span", null, "Background style"));
+        const styleSel = el("select");
+        for (const [val, label] of BACKGROUND_STYLES) {
+          const opt = el("option", null, label);
+          opt.value = val;
+          styleSel.appendChild(opt);
+        }
+        styleSel.value = settings.background_style || "ATMOSPHERIC";
+        styleSel.addEventListener("change", () => {
+          this._saveDeviceSetting(d.device_id, { background_style: styleSel.value });
+        });
+        styleField.appendChild(styleSel);
+
+        const weatherField = el("label", "field");
+        weatherField.appendChild(el("span", null, "Weather entity"));
+        const weatherIn = el("input");
+        weatherIn.type = "text";
+        weatherIn.maxLength = WEATHER_ENTITY_MAX;
+        weatherIn.placeholder = "weather.home";
+        weatherIn.value = typeof settings.weather_entity === "string" ? settings.weather_entity : "weather.home";
+        weatherIn.addEventListener("change", () => {
+          this._saveDeviceSetting(d.device_id, { weather_entity: weatherIn.value.trim() });
+        });
+        weatherField.appendChild(weatherIn);
+        controls.append(styleField, weatherField);
       }
 
       box.appendChild(controls);

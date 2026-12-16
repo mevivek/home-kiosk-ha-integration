@@ -96,9 +96,16 @@ SETTING_NIGHT_START: Final = "night_start"
 SETTING_NIGHT_END: Final = "night_end"
 SETTING_MIC_CORNER: Final = "mic_corner"
 SETTING_VOICE_ENABLED: Final = "voice_enabled"
+SETTING_BACKGROUND_STYLE: Final = "background_style"
+SETTING_WEATHER_ENTITY: Final = "weather_entity"
 
 PHOTO_INTERVALS: Final = ("M5", "M10", "M30", "H1", "H3", "DAILY")
 MIC_CORNERS: Final = ("LEFT", "RIGHT")
+# The Android BackgroundStyle enum names.
+BACKGROUND_STYLES: Final = ("ATMOSPHERIC", "AURORA", "MINIMAL")
+# Empty (no weather) or a weather entity id. ASCII classes only.
+WEATHER_ENTITY_PATTERN: Final = r"^weather\.[a-z0-9_]{1,64}$"
+WEATHER_ENTITY_MAX: Final = 80
 
 KIOSK_DEFAULTS: Final = MappingProxyType({
     SETTING_PHOTO_INTERVAL: "DAILY",
@@ -107,7 +114,10 @@ KIOSK_DEFAULTS: Final = MappingProxyType({
     SETTING_MIC_CORNER: "RIGHT",
     SETTING_VOICE_ENABLED: False,
 })
-TV_DEFAULTS: Final = MappingProxyType({SETTING_PHOTO_INTERVAL: "H1"})
+TV_DEFAULTS: Final = MappingProxyType({
+    SETTING_BACKGROUND_STYLE: "ATMOSPHERIC",
+    SETTING_WEATHER_ENTITY: "weather.home",
+})
 
 # WebSocket error codes (fixed; messages never echo input).
 ERR_API_VERSION_MISMATCH: Final = "api_version_mismatch"
@@ -140,5 +150,6 @@ PLATFORMS: Final = [
     Platform.SWITCH,
     Platform.SELECT,
     Platform.TIME,
+    Platform.TEXT,
     Platform.SENSOR,
 ]

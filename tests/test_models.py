@@ -63,7 +63,10 @@ def test_settings_defaults_and_rejects():
         "mic_corner": "RIGHT",
         "voice_enabled": False,
     }
-    assert models.default_settings("tv") == {"photo_interval": "H1"}
+    assert models.default_settings("tv") == {
+        "background_style": "ATMOSPHERIC",
+        "weather_entity": "weather.home",
+    }
     assert const.PHOTO_INTERVALS == ("M5", "M10", "M30", "H1", "H3", "DAILY")
 
     for bad in (
@@ -80,7 +83,7 @@ def test_settings_defaults_and_rejects():
         with pytest.raises(vol.Invalid):
             models.validate_settings("kiosk", bad)
 
-    # A TV has only a photo interval.
+    # A TV has only a background style and a weather entity.
     with pytest.raises(vol.Invalid):
         models.validate_settings("tv", {"mic_corner": "LEFT"})
     with pytest.raises(vol.Invalid):
@@ -89,9 +92,59 @@ def test_settings_defaults_and_rejects():
     assert models.validate_settings(
         "kiosk", {"night_start": "22:30", "mic_corner": "LEFT", "voice_enabled": True}
     ) == {"night_start": "22:30", "mic_corner": "LEFT", "voice_enabled": True}
-    assert models.validate_settings("tv", {"photo_interval": "M30"}) == {
-        "photo_interval": "M30"
+    assert models.validate_settings("tv", {"background_style": "AURORA"}) == {
+        "background_style": "AURORA"
     }
+
+
+def test_tv_settings_defaults():
+    assert const.BACKGROUND_STYLES == ("ATMOSPHERIC", "AURORA", "MINIMAL")
+    assert dict(const.TV_DEFAULTS) == {
+        "background_style": "ATMOSPHERIC",
+        "weather_entity": "weather.home",
+    }
+    assert models.default_settings("tv") == dict(const.TV_DEFAULTS)
+    for style in const.BACKGROUND_STYLES:
+        assert models.validate_settings("tv", {"background_style": style}) == {
+            "background_style": style
+        }
+    for bad in ("aurora", "NIGHT", "", None, 1):
+        with pytest.raises(vol.Invalid):
+            models.validate_settings("tv", {"background_style": bad})
+
+
+def test_tv_rejects_photo_interval():
+    with pytest.raises(vol.Invalid):
+        models.validate_settings("tv", {"photo_interval": "H1"})
+
+
+def test_tv_weather_entity_validation():
+    for good in ("", "weather.home", "weather.home_2", "weather." + "a" * 64):
+        assert models.validate_settings("tv", {"weather_entity": good}) == {
+            "weather_entity": good
+        }
+    for bad in (
+        "light.x",
+        "weather.Home",
+        "weather.",
+        "weather.home\n",
+        "weather.a" + "a" * 64,
+        "weather.hom\u00e9",
+        " weather.home",
+        None,
+        5,
+    ):
+        with pytest.raises(vol.Invalid):
+            models.validate_settings("tv", {"weather_entity": bad})
+
+
+def test_normalize_settings_drops_unknown_and_fills_defaults():
+    assert models.normalize_settings(
+        "tv", {"photo_interval": "H1", "background_style": "MINIMAL"}
+    ) == {"background_style": "MINIMAL", "weather_entity": "weather.home"}
+    assert models.normalize_settings("tv", {}) == dict(const.TV_DEFAULTS)
+    kiosk = models.normalize_settings("kiosk", {"mic_corner": "LEFT", "bogus": 1})
+    assert kiosk == {**const.KIOSK_DEFAULTS, "mic_corner": "LEFT"}
 
 
 def test_diet_options():

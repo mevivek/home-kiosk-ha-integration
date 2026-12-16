@@ -76,6 +76,14 @@
           "left": "Bottom left",
           "right": "Bottom right"
         }
+      },
+      "background_style": {
+        "name": "Background style",
+        "state": {
+          "atmospheric": "Atmospheric",
+          "aurora": "Ambient aurora",
+          "minimal": "Minimal gradient"
+        }
       }
     },
     "time": {
@@ -89,6 +97,11 @@
     "sensor": {
       "last_seen": {
         "name": "Last seen"
+      }
+    },
+    "text": {
+      "weather_entity": {
+        "name": "Weather entity"
       }
     }
   },

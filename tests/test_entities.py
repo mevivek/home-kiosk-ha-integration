@@ -203,7 +203,7 @@ async def test_registered_kiosk_gets_device_and_entities(hass, setup, freezer):
     assert sensor_entity.native_value == datetime(2026, 12, 16, 10, 45, tzinfo=UTC)
 
 
-async def test_tv_gets_only_interval_and_last_seen(hass, setup):
+async def test_tv_background_select_and_weather_text_entities(hass, setup):
     entry, store = setup
     tv_id = new_id()
     await store.async_register(tv_id, "tv", "0.9.0", user_id="u1")
@@ -217,11 +217,37 @@ async def test_tv_gets_only_interval_and_last_seen(hass, setup):
 
     device_entities = er.async_entries_for_device(ent_reg, device.id, include_disabled_entities=True)
     assert {e.unique_id for e in device_entities} == {
-        f"home_kiosk_{tv_id}_photo_interval",
+        f"home_kiosk_{tv_id}_background_style",
+        f"home_kiosk_{tv_id}_weather_entity",
         f"home_kiosk_{tv_id}_last_seen",
     }
-    interval_eid = ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, f"home_kiosk_{tv_id}_photo_interval")
-    assert hass.states.get(interval_eid).state == "h1"
+    style_eid = ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, f"home_kiosk_{tv_id}_background_style")
+    weather_eid = ent_reg.async_get_entity_id(Platform.TEXT, DOMAIN, f"home_kiosk_{tv_id}_weather_entity")
+    assert hass.states.get(style_eid).state == "atmospheric"
+    assert hass.states.get(weather_eid).state == "weather.home"
+    assert hass.states.get(weather_eid).attributes["max"] == 80
+    assert hass.states.get(weather_eid).attributes["mode"] == "text"
+
+    events: list[dict] = []
+    unsub = store.async_add_listener(lambda: events.append(store.snapshot()))
+    await hass.services.async_call("select", "select_option", {"entity_id": style_eid, "option": "aurora"}, blocking=True)
+    await hass.services.async_call("text", "set_value", {"entity_id": weather_eid, "value": "weather.garden"}, blocking=True)
+    unsub()
+
+    assert dict(store.get_device(tv_id).settings) == {
+        "background_style": "AURORA",
+        "weather_entity": "weather.garden",
+    }
+    # Each change pushed to subscribers (listeners) with the new settings.
+    assert len(events) == 2
+    pushed = next(d for d in events[-1]["devices"] if d["device_id"] == tv_id)
+    assert pushed["settings"]["background_style"] == "AURORA"
+    assert pushed["settings"]["weather_entity"] == "weather.garden"
+
+    # An invalid value is refused and leaves the setting alone.
+    with pytest.raises(Exception):
+        await hass.services.async_call("text", "set_value", {"entity_id": weather_eid, "value": "light.x"}, blocking=True)
+    assert store.get_device(tv_id).settings["weather_entity"] == "weather.garden"
 
 
 async def test_remove_config_entry_device_removes_store_device(hass, setup):

@@ -19,6 +19,7 @@ import voluptuous as vol
 
 from .const import (
     APP_VERSION_MAX,
+    BACKGROUND_STYLES,
     CATALOGUE_ID_PATTERN,
     CATALOGUE_KINDS,
     DATE_KINDS,
@@ -31,19 +32,23 @@ from .const import (
     MIC_CORNERS,
     NAME_MAX,
     PHOTO_INTERVALS,
+    SETTING_BACKGROUND_STYLE,
     SETTING_MIC_CORNER,
     SETTING_NIGHT_END,
     SETTING_NIGHT_START,
     SETTING_PHOTO_INTERVAL,
     SETTING_VOICE_ENABLED,
+    SETTING_WEATHER_ENTITY,
     TIME_PATTERN,
     TV_DEFAULTS,
+    WEATHER_ENTITY_PATTERN,
     YEAR_MAX,
     YEAR_MIN,
 )
 
 _CATALOGUE_ID_RE = re.compile(CATALOGUE_ID_PATTERN, re.ASCII)
 _TIME_RE = re.compile(TIME_PATTERN, re.ASCII)
+_WEATHER_ENTITY_RE = re.compile(WEATHER_ENTITY_PATTERN, re.ASCII)
 
 # A leap year, so 29 Feb counts as a valid day for a date with no year.
 _LEAP_YEAR = 2000
@@ -278,6 +283,13 @@ def _hhmm(value: Any) -> str:
     return value
 
 
+def _weather_entity(value: Any) -> str:
+    """Empty (no weather), or a weather entity id."""
+    if not isinstance(value, str) or (value and not _WEATHER_ENTITY_RE.fullmatch(value)):
+        raise vol.Invalid("invalid_weather_entity")
+    return value
+
+
 _SETTINGS_SCHEMAS = {
     DEVICE_KIND_KIOSK: vol.Schema(
         {
@@ -292,9 +304,10 @@ _SETTINGS_SCHEMAS = {
     ),
     DEVICE_KIND_TV: vol.Schema(
         {
-            vol.Optional(SETTING_PHOTO_INTERVAL): _one_of(
-                PHOTO_INTERVALS, "invalid_photo_interval"
+            vol.Optional(SETTING_BACKGROUND_STYLE): _one_of(
+                BACKGROUND_STYLES, "invalid_background_style"
             ),
+            vol.Optional(SETTING_WEATHER_ENTITY): _weather_entity,
         }
     ),
 }
@@ -312,6 +325,18 @@ def validate_settings(kind: str, partial: dict) -> dict[str, Any]:
     if not isinstance(partial, dict):
         raise vol.Invalid("invalid_settings")
     return dict(run_schema(_SETTINGS_SCHEMAS[kind], partial))
+
+
+def normalize_settings(kind: str, stored: Mapping[str, Any]) -> dict[str, Any]:
+    """Stored settings made to fit the kind's schema: unknown keys dropped, defaults filled.
+
+    Known keys keep their stored value without re-validation, so a load never
+    fails or silently rewrites a value the owner chose.
+    """
+    defaults = default_settings(kind)
+    known = {getattr(key, "schema", key) for key in _SETTINGS_SCHEMAS[kind].schema}
+    kept = {key: value for key, value in stored.items() if key in known}
+    return {**defaults, **kept}
 
 
 _CATALOGUE_ITEM_SCHEMA = vol.Schema(

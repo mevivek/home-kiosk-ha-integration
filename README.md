@@ -27,7 +27,7 @@ Requires Home Assistant 2026.10.4 or newer.
   - `select.home_kiosk_diet`: `not_set`, `vegetarian`, `jain`, `eggetarian`, `non_vegetarian`, `vegan`.
 - **Per registered display (`Kiosk` or `TV`):**
   - Kiosk: `photo_interval` (`select`), `night_start` & `night_end` (`time`), `mic_corner` (`select`), `voice_enabled` (`switch`), `last_seen` (`sensor`).
-  - TV: `photo_interval` (`select`), `last_seen` (`sensor`).
+  - TV: `background_style` (`select`), `weather_entity` (`text`), `last_seen` (`sensor`).
   - Deleting a registered device in Home Assistant removes it from the integration store.
 - **Sidebar panel (`Home Kiosk`, admin-only):**
   - Manage family dates (sorted by month and day, add/edit/delete with confirmation), toggle festival visibility and art, set household diet, inspect/rename/configure/remove displays, configure writer users, and view per-user sync rejection counts.

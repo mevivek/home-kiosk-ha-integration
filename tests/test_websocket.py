@@ -293,6 +293,37 @@ async def test_device_settings_only_own_and_valid(hass, env):
     assert dict(env.store.get_device(reader_device).settings) == dict(const.KIOSK_DEFAULTS)
 
 
+async def test_tv_device_settings_ws_accepts_new_keys(hass, env):
+    tv_id = new_id()
+    # The TV registers and changes settings as its own (non-writer) user.
+    _ok(await _register(env.reader, tv_id, kind="tv"))
+    revision = env.store.revision
+
+    def call(settings):
+        return {
+            "type": "home_kiosk/device_settings",
+            "api_version": API,
+            "device_id": tv_id,
+            "settings": settings,
+        }
+
+    result = _ok(
+        await _call(
+            env.reader,
+            call({"background_style": "MINIMAL", "weather_entity": "weather.garden"}),
+        )
+    )
+    assert result == {"revision": revision + 1}
+    assert dict(env.store.get_device(tv_id).settings) == {
+        "background_style": "MINIMAL",
+        "weather_entity": "weather.garden",
+    }
+    assert _err(await _call(env.reader, call({"photo_interval": "H1"}))) == "invalid_format"
+    assert _err(await _call(env.reader, call({"weather_entity": "light.x"}))) == "invalid_format"
+    assert _err(await _call(env.reader, call({"background_style": "NIGHT"}))) == "invalid_format"
+    assert env.store.revision == revision + 1
+
+
 async def test_device_id_bound_to_first_user(hass, env, hass_storage, freezer):
     device_id = new_id()
     _ok(await _register(env.reader, device_id))

@@ -59,6 +59,7 @@ from .models import (
     Device,
     FamilyDate,
     default_settings,
+    normalize_settings,
     validate_app_version,
     validate_catalogue_id,
     validate_catalogue_item,
@@ -141,9 +142,12 @@ class KioskStore:
             self._diet = dict(
                 saved.get("diet", {"value": DEFAULT_DIET, "updated_at": None})
             )
-            self._devices = {
-                item["device_id"]: Device(**item) for item in saved.get("devices", [])
-            }
+            self._devices = {}
+            for item in saved.get("devices", []):
+                device = Device(**item)
+                self._devices[device.device_id] = replace(
+                    device, settings=normalize_settings(device.kind, device.settings)
+                )
             self._rejections = dict(saved.get("rejections", {}))
         # The change log did not survive the restart: new epoch, empty log.
         self._changes.clear()

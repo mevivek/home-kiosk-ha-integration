@@ -384,7 +384,10 @@ async def test_device_default_names_unique(hass):
     tvs = [(await store.async_register(new_id(), "tv", "0.1")).name for _ in range(2)]
     assert tvs == ["Living room TV", "Living room TV 2"]
     tv = next(d for d in store.snapshot()["devices"] if d["name"] == "Living room TV")
-    assert tv["settings"] == const.TV_DEFAULTS == {"photo_interval": "H1"}
+    assert tv["settings"] == dict(const.TV_DEFAULTS) == {
+        "background_style": "ATMOSPHERIC",
+        "weather_entity": "weather.home",
+    }
 
     # A freed name is reused.
     kiosk = next(d for d in store.snapshot()["devices"] if d["name"] == "Kiosk")
@@ -745,3 +748,40 @@ async def test_unbound_saved_device_is_claimed_once(hass, hass_storage):
     assert store.revision == 4
     with pytest.raises(KioskStoreError):
         await store.async_register(kiosk_id, "kiosk", "1.0", user_id=WRITER)
+
+
+async def test_load_normalizes_stored_tv_photo_interval(hass, hass_storage):
+    tv_id, kiosk_id = new_id(), new_id()
+
+    def stored(device_id, kind, settings):
+        return {
+            "device_id": device_id,
+            "kind": kind,
+            "name": "Device",
+            "settings": settings,
+            "last_seen": None,
+            "app_version": None,
+            "owner_user_id": None,
+        }
+
+    hass_storage[const.STORAGE_KEY] = {
+        "version": const.STORAGE_VERSION,
+        "key": const.STORAGE_KEY,
+        "data": {
+            "revision": 3,
+            "devices": [
+                stored(tv_id, "tv", {"photo_interval": "H1", "background_style": "AURORA"}),
+                stored(kiosk_id, "kiosk", {"photo_interval": "M5"}),
+            ],
+        },
+    }
+    store = await _store(hass)
+    assert dict(store.get_device(tv_id).settings) == {
+        "background_style": "AURORA",
+        "weather_entity": "weather.home",
+    }
+    # The kiosk keeps its photo interval and gains the other defaults.
+    assert dict(store.get_device(kiosk_id).settings) == {
+        **const.KIOSK_DEFAULTS,
+        "photo_interval": "M5",
+    }
