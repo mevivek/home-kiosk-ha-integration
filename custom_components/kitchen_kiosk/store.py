@@ -399,14 +399,24 @@ class KioskStore:
     # ------------------------------------------------------------------ devices
 
     async def async_register(
-        self, device_id: str, kind: str, app_version: str | None
+        self,
+        device_id: str,
+        kind: str,
+        app_version: str | None,
+        user_id: str | None = None,
     ) -> Device:
         """Create a device with default settings and name, or record a heartbeat.
 
+        A device id is bound to the first `user_id` that registers it; another
+        user raises KioskStoreError("unauthorized") and changes nothing. A
+        device saved before bindings existed is claimed by the next user that
+        registers it. `user_id=None` skips binding (internal callers only: the
+        WebSocket API always passes the caller).
+
         A known device with an unchanged version only moves `last_seen`: that is
         saved but is not a new revision, so reconnects never flood subscribers
-        or the change log. A new device or a changed version is one revision.
-        A None version never overwrites a known one.
+        or the change log. A new device, a changed version or a claim is one
+        revision. A None version never overwrites a known one.
         """
         validate_uuid4(device_id)
         validate_device_kind(kind)
@@ -414,14 +424,27 @@ class KioskStore:
         now = self._now()
         existing = self._devices.get(device_id)
         if existing is not None:
+            if (
+                user_id is not None
+                and existing.owner_user_id is not None
+                and existing.owner_user_id != user_id
+            ):
+                raise KioskStoreError("unauthorized")
             if existing.kind != kind:
                 raise KioskStoreError("device_kind_mismatch")
-            if app_version is None or app_version == existing.app_version:
+            claim = user_id is not None and existing.owner_user_id is None
+            version_changed = app_version is not None and app_version != existing.app_version
+            if not claim and not version_changed:
                 device = replace(existing, last_seen=now)
                 self._devices[device_id] = device
                 self._schedule_save()
                 return device
-            device = replace(existing, last_seen=now, app_version=app_version)
+            device = replace(
+                existing,
+                last_seen=now,
+                app_version=app_version if version_changed else existing.app_version,
+                owner_user_id=existing.owner_user_id if not claim else user_id,
+            )
         else:
             if len(self._devices) >= MAX_DEVICES:
                 raise KioskStoreError("too_many_devices")
@@ -432,6 +455,7 @@ class KioskStore:
                 settings=default_settings(kind),
                 last_seen=now,
                 app_version=app_version,
+                owner_user_id=user_id,
             )
             _LOGGER.debug("Registered new %s device %s", kind, device_id)
         self._devices[device_id] = device
@@ -446,6 +470,10 @@ class KioskStore:
             counter += 1
             name = f"{base} {counter}"
         return name
+
+    def get_device(self, device_id: str) -> Device | None:
+        """One device, or None if unknown."""
+        return self._devices.get(device_id)
 
     def _device(self, device_id: str) -> Device:
         device = self._devices.get(device_id)
