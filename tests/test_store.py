@@ -1,0 +1,456 @@
+"""Tests for KioskStore: apply, tombstones, revisions, devices and persistence."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+import voluptuous as vol
+
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from custom_components.kitchen_kiosk import const
+from custom_components.kitchen_kiosk.store import KioskStore, KioskStoreError
+
+from .common import date_item, new_id
+
+WRITER = "user-asha"
+OTHER = "user-ravi"
+
+
+async def _store(hass: HomeAssistant) -> KioskStore:
+    store = KioskStore(hass)
+    await store.async_load()
+    return store
+
+
+def _dates(store: KioskStore) -> dict:
+    return {d["id"]: d for d in store.snapshot()["family_dates"]}
+
+
+def _upsert(**overrides) -> dict:
+    return {"op": const.OP_UPSERT_DATE, "date": date_item(**overrides)}
+
+
+async def _flush_save(hass: HomeAssistant, freezer) -> None:
+    """Move the (frozen) clock past the 1 s save delay so the Store writes."""
+    freezer.tick(timedelta(seconds=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_apply_stamps_server_time_and_bumps_revision(hass, freezer):
+    freezer.move_to("2026-12-16T08:00:00+00:00")
+    store = await _store(hass)
+    assert store.revision == 0
+
+    result = await store.async_apply(
+        [_upsert(updated_at="2001-01-01T00:00:00+00:00")], WRITER
+    )
+
+    assert result.rejected == []
+    assert result.revision == 1
+    assert store.revision == 1
+    saved = _dates(store)[date_item()["id"]]
+    assert saved["updated_at"] == "2026-12-16T08:00:00+00:00"
+    assert saved["name"] == "Asha"
+    assert saved["deleted"] is False
+
+    # One apply of several edits is one revision.
+    result = await store.async_apply(
+        [
+            {"op": const.OP_SET_DIET, "value": "jain"},
+            {"op": const.OP_SET_TOGGLE, "scope": "festival", "id": "diwali", "on": False},
+        ],
+        WRITER,
+    )
+    assert result.revision == 2
+    assert store.snapshot()["diet"]["value"] == "jain"
+    assert store.snapshot()["api_version"] == const.API_VERSION == 1
+
+
+async def test_last_change_wins(hass, freezer):
+    freezer.move_to("2026-12-16T08:00:00+00:00")
+    store = await _store(hass)
+    await store.async_apply([_upsert(name="Asha", day=12)], WRITER)
+
+    # A later edit carries an older client time; it still wins, stamped with HA time.
+    freezer.move_to("2026-12-16T09:00:00+00:00")
+    await store.async_apply(
+        [_upsert(name="Asha K", day=13, updated_at="1999-01-01T00:00:00+00:00")], OTHER
+    )
+    saved = _dates(store)[date_item()["id"]]
+    assert (saved["name"], saved["day"]) == ("Asha K", 13)
+    assert saved["updated_at"] == "2026-12-16T09:00:00+00:00"
+
+    # A delete after the edit wins too, and a later upsert brings it back.
+    freezer.move_to("2026-12-16T10:00:00+00:00")
+    await store.async_apply([{"op": const.OP_DELETE_DATE, "id": date_item()["id"]}], WRITER)
+    assert _dates(store)[date_item()["id"]]["deleted"] is True
+    freezer.move_to("2026-12-16T11:00:00+00:00")
+    await store.async_apply([_upsert(name="Asha")], OTHER)
+    saved = _dates(store)[date_item()["id"]]
+    assert saved["deleted"] is False
+    assert saved["name"] == "Asha"
+
+    # Toggles: the last set wins and carries its own server time.
+    await store.async_apply(
+        [{"op": const.OP_SET_TOGGLE, "scope": "holiday", "id": "republic_day", "on": True}],
+        WRITER,
+    )
+    freezer.move_to("2026-12-16T12:00:00+00:00")
+    await store.async_apply(
+        [{"op": const.OP_SET_TOGGLE, "scope": "holiday", "id": "republic_day", "on": False}],
+        OTHER,
+    )
+    toggle = store.snapshot()["toggles"]["holiday"]["republic_day"]
+    assert toggle == {"on": False, "updated_at": "2026-12-16T12:00:00+00:00"}
+
+
+async def test_delete_is_tombstone_then_purged_after_30_days(hass, freezer):
+    freezer.move_to("2026-12-01T08:00:00+00:00")
+    store = await _store(hass)
+    asha, ravi = new_id(), new_id()
+    await store.async_apply([_upsert(id=asha), _upsert(id=ravi, name="Ravi")], WRITER)
+    result = await store.async_apply([{"op": const.OP_DELETE_DATE, "id": asha}], WRITER)
+    assert result.rejected == []
+    assert result.revision == 2
+
+    tomb = _dates(store)[asha]
+    assert tomb["deleted"] is True
+    assert tomb["updated_at"] == "2026-12-01T08:00:00+00:00"
+    # The tombstone travels in the change log so offline devices learn of it.
+    assert any(
+        c["type"] == "family_date" and c["item"]["id"] == asha and c["item"]["deleted"]
+        for c in store.changes_since(1)
+    )
+
+    # Deleting again, or deleting an id that is already gone, is a harmless no-op.
+    result = await store.async_apply(
+        [{"op": const.OP_DELETE_DATE, "id": asha}, {"op": const.OP_DELETE_DATE, "id": new_id()}],
+        WRITER,
+    )
+    assert result.rejected == []
+    assert result.revision == 2
+
+    # Day 29: still kept.
+    store.purge_tombstones(dt_util.parse_datetime("2026-12-30T08:00:00+00:00"))
+    assert asha in _dates(store)
+    # Past 30 days: gone; the live date stays.
+    store.purge_tombstones(dt_util.parse_datetime("2026-12-31T08:00:01+00:00"))
+    assert asha not in _dates(store)
+    assert ravi in _dates(store)
+
+
+async def test_purge_runs_on_load(hass, hass_storage, freezer):
+    freezer.move_to("2026-11-01T08:00:00+00:00")
+    store = await _store(hass)
+    asha = new_id()
+    await store.async_apply([_upsert(id=asha)], WRITER)
+    await store.async_apply([{"op": const.OP_DELETE_DATE, "id": asha}], WRITER)
+    await _flush_save(hass, freezer)
+
+    freezer.move_to("2026-12-16T08:00:00+00:00")
+    reloaded = await _store(hass)
+    assert asha not in _dates(reloaded)
+
+
+async def test_apply_rejects_bad_items_keeps_good(hass):
+    store = await _store(hass)
+    good_id = new_id()
+    result = await store.async_apply(
+        [
+            _upsert(id=good_id, name="Ravi"),
+            _upsert(id=new_id(), month=4, day=31),
+            {"op": "explode"},
+            {"op": const.OP_SET_TOGGLE, "scope": "festival", "id": "Bad Id!", "on": True},
+            {"op": const.OP_SET_TOGGLE, "scope": "art_all", "on": False},
+            {"op": const.OP_SET_DIET, "value": "carnivore"},
+            "not a dict",
+        ],
+        WRITER,
+    )
+
+    assert [r["index"] for r in result.rejected] == [1, 2, 3, 5, 6]
+    for item in result.rejected:
+        assert isinstance(item["reason"], str)
+        assert 0 < len(item["reason"]) <= 40
+    assert good_id in _dates(store)
+    assert store.snapshot()["toggles"]["art_all"]["on"] is False
+    assert store.snapshot()["diet"]["value"] == const.DEFAULT_DIET
+    assert result.revision == 1
+
+    # Nothing accepted: no revision bump.
+    result = await store.async_apply([{"op": const.OP_SET_DIET, "value": "x"}], WRITER)
+    assert result.revision == 1
+    assert len(result.rejected) == 1
+
+
+async def test_rejection_counts_per_user_persisted(hass, hass_storage, freezer):
+    store = await _store(hass)
+    assert store.rejection_counts == {}
+    await store.async_apply(
+        [_upsert(day=31, month=4), _upsert(id=new_id()), {"op": "explode"}], WRITER
+    )
+    await store.async_apply([{"op": const.OP_SET_DIET, "value": "x"}], WRITER)
+    await store.async_apply([{"op": const.OP_SET_DIET, "value": "vegan"}], OTHER)
+    assert store.rejection_counts == {WRITER: 3}
+
+    await _flush_save(hass, freezer)
+    saved = hass_storage[const.STORAGE_KEY]["data"]
+    assert saved["rejections"] == {WRITER: 3}
+    # Only counts are kept: the rejected content is not stored anywhere.
+    assert "explode" not in str(saved)
+
+    reloaded = await _store(hass)
+    assert reloaded.rejection_counts == {WRITER: 3}
+
+
+async def test_limits_500_dates_100_edits(hass):
+    store = await _store(hass)
+
+    too_many = [_upsert(id=new_id()) for _ in range(101)]
+    with pytest.raises(vol.Invalid):
+        await store.async_apply(too_many, WRITER)
+    assert store.revision == 0
+    assert _dates(store) == {}
+
+    for _ in range(5):
+        result = await store.async_apply([_upsert(id=new_id()) for _ in range(100)], WRITER)
+        assert result.rejected == []
+    assert len(_dates(store)) == 500
+
+    extra = new_id()
+    result = await store.async_apply([_upsert(id=extra)], WRITER)
+    assert result.rejected == [{"index": 0, "reason": "too_many_dates"}]
+    assert extra not in _dates(store)
+
+    # Editing an existing date is still allowed at the limit.
+    existing = next(iter(_dates(store)))
+    result = await store.async_apply([_upsert(id=existing, name="Ravi")], WRITER)
+    assert result.rejected == []
+
+    # A tombstone frees a slot.
+    await store.async_apply([{"op": const.OP_DELETE_DATE, "id": existing}], WRITER)
+    result = await store.async_apply([_upsert(id=extra)], WRITER)
+    assert result.rejected == []
+
+
+async def test_changes_since_and_gap_returns_none(hass):
+    store = await _store(hass)
+    assert store.changes_since(0) == []
+
+    asha = new_id()
+    await store.async_apply([_upsert(id=asha)], WRITER)
+    await store.async_apply([{"op": const.OP_SET_DIET, "value": "vegan"}], WRITER)
+
+    changes = store.changes_since(0)
+    assert [c["revision"] for c in changes] == [1, 2]
+    assert changes[0]["type"] == "family_date"
+    assert changes[0]["item"]["id"] == asha
+    assert changes[1] == {
+        "revision": 2,
+        "type": "diet",
+        "value": "vegan",
+        "updated_at": changes[1]["updated_at"],
+    }
+    assert store.changes_since(1) == changes[1:]
+    assert store.changes_since(2) == []
+    # A revision from the future (e.g. after a storage reset) needs a snapshot.
+    assert store.changes_since(3) is None
+    assert store.changes_since(-1) is None
+
+    # Changes are copies: mutating them never touches the store.
+    changes[0]["item"]["name"] = "Changed"
+    assert _dates(store)[asha]["name"] == "Asha"
+
+    # Push the log past 1,000 records: the oldest revisions fall off.
+    ids = [new_id() for _ in range(100)]
+    for _ in range(11):
+        await store.async_apply([_upsert(id=i) for i in ids], WRITER)
+    assert store.changes_since(0) is None
+    assert store.changes_since(1) is None
+    latest = store.changes_since(store.revision - 1)
+    assert len(latest) == 100
+
+
+async def test_saved_and_reloaded(hass, hass_storage, freezer):
+    freezer.move_to("2026-12-16T08:00:00+00:00")
+    store = await _store(hass)
+    device = await store.async_register(new_id(), "kiosk", "1.4.0")
+    await store.async_apply(
+        [
+            _upsert(),
+            {"op": const.OP_SET_DIET, "value": "vegetarian"},
+            {"op": const.OP_SET_TOGGLE, "scope": "art", "id": "holi", "on": False},
+        ],
+        WRITER,
+    )
+    await store.async_publish_catalogue(
+        [{"id": "holi", "kind": "festival", "label_en": "Holi", "label_hi": "होली", "default_on": True}]
+    )
+    await store.async_set_device_settings(device.device_id, {"mic_corner": "LEFT"})
+
+    # Saving is delayed, not immediate.
+    assert const.STORAGE_KEY not in hass_storage
+    await _flush_save(hass, freezer)
+    saved = hass_storage[const.STORAGE_KEY]
+    assert saved["version"] == const.STORAGE_VERSION == 1
+    assert "changes" not in saved["data"]
+
+    reloaded = await _store(hass)
+    assert reloaded.revision == store.revision
+    assert reloaded.snapshot() == store.snapshot()
+    # The change log is memory only: anything before the restart needs a snapshot.
+    assert reloaded.changes_since(store.revision) == []
+    assert reloaded.changes_since(store.revision - 1) is None
+
+
+async def test_register_creates_then_updates_last_seen(hass, freezer):
+    freezer.move_to("2026-12-16T08:00:00+00:00")
+    store = await _store(hass)
+    kiosk_id = new_id()
+
+    device = await store.async_register(kiosk_id, "kiosk", "1.4.0")
+    assert device.device_id == kiosk_id
+    assert device.kind == "kiosk"
+    assert device.name == "Kitchen"
+    assert device.settings == const.KIOSK_DEFAULTS
+    assert device.last_seen == "2026-12-16T08:00:00+00:00"
+    assert device.app_version == "1.4.0"
+    first_revision = store.revision
+    assert first_revision == 1
+
+    freezer.move_to("2026-12-16T09:30:00+00:00")
+    await store.async_set_device_settings(kiosk_id, {"voice_enabled": True})
+    again = await store.async_register(kiosk_id, "kiosk", "1.5.0")
+    assert again.name == "Kitchen"
+    assert again.settings["voice_enabled"] is True
+    assert again.last_seen == "2026-12-16T09:30:00+00:00"
+    assert again.app_version == "1.5.0"
+    assert len(store.snapshot()["devices"]) == 1
+
+    # A known id cannot change kind.
+    with pytest.raises(KioskStoreError):
+        await store.async_register(kiosk_id, "tv", "1.5.0")
+    with pytest.raises(vol.Invalid):
+        await store.async_register("not-a-uuid", "kiosk", "1.0")
+    with pytest.raises(vol.Invalid):
+        await store.async_register(new_id(), "toaster", "1.0")
+
+    # Settings: own unknown keys and bad values are refused, nothing changes.
+    before = store.revision
+    with pytest.raises(vol.Invalid):
+        await store.async_set_device_settings(kiosk_id, {"mic_corner": "TOP"})
+    with pytest.raises(KioskStoreError):
+        await store.async_set_device_settings(new_id(), {"mic_corner": "LEFT"})
+    assert store.revision == before
+
+    # Rename and remove.
+    rev = await store.async_rename_device(kiosk_id, "Counter")
+    assert rev == before + 1
+    with pytest.raises(vol.Invalid):
+        await store.async_rename_device(kiosk_id, "K" * 41)
+    with pytest.raises(vol.Invalid):
+        await store.async_rename_device(kiosk_id, "")
+    rev = await store.async_remove_device(kiosk_id)
+    assert rev == before + 2
+    assert store.snapshot()["devices"] == []
+    assert store.changes_since(before + 1)[-1] == {
+        "revision": before + 2,
+        "type": "device_removed",
+        "device_id": kiosk_id,
+    }
+    with pytest.raises(KioskStoreError):
+        await store.async_remove_device(kiosk_id)
+
+
+async def test_device_default_names_unique(hass):
+    store = await _store(hass)
+    names = [(await store.async_register(new_id(), "kiosk", None)).name for _ in range(3)]
+    assert names == ["Kitchen", "Kitchen 2", "Kitchen 3"]
+    tvs = [(await store.async_register(new_id(), "tv", "0.1")).name for _ in range(2)]
+    assert tvs == ["Living room TV", "Living room TV 2"]
+    tv = next(d for d in store.snapshot()["devices"] if d["name"] == "Living room TV")
+    assert tv["settings"] == const.TV_DEFAULTS == {"photo_interval": "H1"}
+
+    # A freed name is reused.
+    kitchen = next(d for d in store.snapshot()["devices"] if d["name"] == "Kitchen")
+    await store.async_remove_device(kitchen["device_id"])
+    assert (await store.async_register(new_id(), "kiosk", None)).name == "Kitchen"
+
+    # At most 20 devices.
+    while len(store.snapshot()["devices"]) < const.MAX_DEVICES:
+        await store.async_register(new_id(), "tv", None)
+    with pytest.raises(KioskStoreError):
+        await store.async_register(new_id(), "kiosk", None)
+
+
+async def test_catalogue_publish_replaces_list_keeps_toggles(hass):
+    store = await _store(hass)
+    first = [
+        {"id": "diwali", "kind": "festival", "label_en": "Diwali", "label_hi": "दीवाली", "default_on": True},
+        {"id": "holi", "kind": "festival", "label_en": "Holi", "label_hi": "होली", "default_on": True},
+        {"id": "republic_day", "kind": "holiday", "label_en": "Republic Day", "label_hi": "गणतंत्र दिवस", "default_on": False},
+    ]
+    rev = await store.async_publish_catalogue(first)
+    assert rev == 1
+    await store.async_apply(
+        [{"op": const.OP_SET_TOGGLE, "scope": "festival", "id": "holi", "on": False}], WRITER
+    )
+
+    # The same list again changes nothing.
+    assert await store.async_publish_catalogue(first) == 2
+    assert store.revision == 2
+
+    second = [first[0], first[2]]
+    rev = await store.async_publish_catalogue(second)
+    assert rev == 3
+    snap = store.snapshot()
+    assert [c["id"] for c in snap["catalogue"]] == ["diwali", "republic_day"]
+    # The dropped id keeps its toggle in case it returns.
+    assert snap["toggles"]["festival"]["holi"]["on"] is False
+    assert store.changes_since(2) == [
+        {"revision": 3, "type": "catalogue", "items": second}
+    ]
+
+    # The whole list is refused on any bad item, and nothing changes.
+    for bad in (
+        [{**first[0], "id": "Diwali"}],
+        [{**first[0], "kind": "art"}],
+        [{**first[0], "default_on": "yes"}],
+        [{**first[0], "label_en": ""}],
+        [first[0], first[0]],
+        [
+            {"id": f"f{i}", "kind": "festival", "label_en": "F", "label_hi": "F", "default_on": True}
+            for i in range(const.MAX_CATALOGUE + 1)
+        ],
+    ):
+        with pytest.raises(vol.Invalid):
+            await store.async_publish_catalogue(bad)
+    assert store.revision == 3
+
+
+async def test_listeners_called_and_removed(hass):
+    store = await _store(hass)
+    calls = []
+    remove = store.async_add_listener(lambda: calls.append(store.revision))
+    await store.async_apply([{"op": const.OP_SET_DIET, "value": "vegan"}], WRITER)
+    await store.async_apply([{"op": const.OP_SET_DIET, "value": "x"}], WRITER)
+    assert calls == [1]
+    remove()
+    await store.async_apply([{"op": const.OP_SET_DIET, "value": "jain"}], WRITER)
+    assert calls == [1]
+
+
+async def test_data_views_are_read_only(hass):
+    store = await _store(hass)
+    await store.async_apply([_upsert()], WRITER)
+    with pytest.raises(TypeError):
+        store.data["revision"] = 99
+    snap = store.snapshot()
+    snap["family_dates"][0]["name"] = "Changed"
+    assert _dates(store)[date_item()["id"]]["name"] == "Asha"
+    assert store.data["revision"] == 1

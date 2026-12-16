@@ -1,0 +1,97 @@
+"""Constants for the Kitchen Kiosk integration."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from types import MappingProxyType
+from typing import Final
+
+DOMAIN: Final = "kitchen_kiosk"
+
+# The WebSocket API version. Clients on a different major version get
+# `api_version_mismatch` and stay read-only.
+API_VERSION: Final = 1
+
+# Storage (.storage/kitchen_kiosk).
+STORAGE_KEY: Final = "kitchen_kiosk"
+STORAGE_VERSION: Final = 1
+SAVE_DELAY_SECONDS: Final = 1
+
+# In-memory change log length. It is never saved: after a restart, any client
+# behind the restart revision takes a full snapshot.
+CHANGE_LOG_SIZE: Final = 1000
+
+# Deletions stay as tombstones this long so offline devices learn of them.
+TOMBSTONE_TTL: Final = timedelta(days=30)
+PURGE_INTERVAL: Final = timedelta(days=1)
+
+# Limits.
+MAX_FAMILY_DATES: Final = 500
+MAX_CATALOGUE: Final = 300
+MAX_EDITS_PER_APPLY: Final = 100
+MAX_DEVICES: Final = 20
+NAME_MAX: Final = 60
+DEVICE_NAME_MAX: Final = 40
+LABEL_MAX: Final = 80
+APP_VERSION_MAX: Final = 40
+YEAR_MIN: Final = 1900
+YEAR_MAX: Final = 2100
+
+# ASCII classes only: Python's \d matches non-ASCII digits.
+CATALOGUE_ID_PATTERN: Final = r"^[a-z0-9_]{1,48}$"
+TIME_PATTERN: Final = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+
+# Family dates.
+DATE_KINDS: Final = ("birthday", "anniversary", "other")
+
+# Catalogue and toggles.
+CATALOGUE_KINDS: Final = ("festival", "holiday")
+TOGGLE_SCOPE_FESTIVAL: Final = "festival"
+TOGGLE_SCOPE_HOLIDAY: Final = "holiday"
+TOGGLE_SCOPE_ART: Final = "art"
+TOGGLE_SCOPE_ART_ALL: Final = "art_all"
+TOGGLE_ID_SCOPES: Final = (TOGGLE_SCOPE_FESTIVAL, TOGGLE_SCOPE_HOLIDAY, TOGGLE_SCOPE_ART)
+
+# Edit operations accepted by KioskStore.async_apply.
+OP_UPSERT_DATE: Final = "upsert_date"
+OP_DELETE_DATE: Final = "delete_date"
+OP_SET_TOGGLE: Final = "set_toggle"
+OP_SET_DIET: Final = "set_diet"
+
+# Diet (a shared setting).
+DIET_OPTIONS: Final = (
+    "not_set",
+    "vegetarian",
+    "jain",
+    "eggetarian",
+    "non_vegetarian",
+    "vegan",
+)
+DEFAULT_DIET: Final = "not_set"
+
+# Devices and their own settings.
+DEVICE_KIND_KIOSK: Final = "kiosk"
+DEVICE_KIND_TV: Final = "tv"
+DEVICE_KINDS: Final = (DEVICE_KIND_KIOSK, DEVICE_KIND_TV)
+DEFAULT_DEVICE_NAMES: Final = MappingProxyType({
+    DEVICE_KIND_KIOSK: "Kitchen",
+    DEVICE_KIND_TV: "Living room TV",
+})
+
+SETTING_PHOTO_INTERVAL: Final = "photo_interval"
+SETTING_NIGHT_START: Final = "night_start"
+SETTING_NIGHT_END: Final = "night_end"
+SETTING_MIC_CORNER: Final = "mic_corner"
+SETTING_VOICE_ENABLED: Final = "voice_enabled"
+
+PHOTO_INTERVALS: Final = ("M5", "M10", "M30", "H1", "H3", "DAILY")
+MIC_CORNERS: Final = ("LEFT", "RIGHT")
+
+KIOSK_DEFAULTS: Final = MappingProxyType({
+    SETTING_PHOTO_INTERVAL: "DAILY",
+    SETTING_NIGHT_START: "23:00",
+    SETTING_NIGHT_END: "06:00",
+    SETTING_MIC_CORNER: "RIGHT",
+    SETTING_VOICE_ENABLED: False,
+})
+TV_DEFAULTS: Final = MappingProxyType({SETTING_PHOTO_INTERVAL: "H1"})

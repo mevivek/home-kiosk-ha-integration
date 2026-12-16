@@ -1,0 +1,310 @@
+"""Data model and validation for Kitchen Kiosk. Pure: no Home Assistant state.
+
+Validation errors are `vol.Invalid` with a short code as the message. A message
+never echoes the rejected value, so it is safe to return to a client or log.
+"""
+
+from __future__ import annotations
+
+import calendar
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+import re
+from types import MappingProxyType
+from typing import Any, Literal
+import unicodedata
+import uuid
+
+import voluptuous as vol
+
+from .const import (
+    APP_VERSION_MAX,
+    CATALOGUE_ID_PATTERN,
+    CATALOGUE_KINDS,
+    DATE_KINDS,
+    DEVICE_KIND_KIOSK,
+    DEVICE_KIND_TV,
+    DEVICE_KINDS,
+    DEVICE_NAME_MAX,
+    KIOSK_DEFAULTS,
+    LABEL_MAX,
+    MIC_CORNERS,
+    NAME_MAX,
+    PHOTO_INTERVALS,
+    SETTING_MIC_CORNER,
+    SETTING_NIGHT_END,
+    SETTING_NIGHT_START,
+    SETTING_PHOTO_INTERVAL,
+    SETTING_VOICE_ENABLED,
+    TIME_PATTERN,
+    TV_DEFAULTS,
+    YEAR_MAX,
+    YEAR_MIN,
+)
+
+_CATALOGUE_ID_RE = re.compile(CATALOGUE_ID_PATTERN, re.ASCII)
+_TIME_RE = re.compile(TIME_PATTERN, re.ASCII)
+
+# A leap year, so 29 Feb counts as a valid day for a date with no year.
+_LEAP_YEAR = 2000
+
+
+@dataclass(frozen=True, slots=True)
+class FamilyDate:
+    """A birthday, anniversary or other yearly date. Matches the kiosk's Room row."""
+
+    id: str
+    name: str
+    kind: str
+    month: int
+    day: int
+    year: int | None
+    updated_at: str
+    deleted: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        """Plain dict for storage and the API."""
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class Device:
+    """A kiosk or TV, with its own settings."""
+
+    device_id: str
+    kind: Literal["kiosk", "tv"]
+    name: str
+    settings: Mapping[str, Any]
+    last_seen: str | None
+    app_version: str | None
+
+    def __post_init__(self) -> None:
+        # Read-only, so a Device handed out can never change the store behind its back.
+        object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
+
+    def as_dict(self) -> dict[str, Any]:
+        """Plain dict for storage and the API (settings copied)."""
+        return {
+            "device_id": self.device_id,
+            "kind": self.kind,
+            "name": self.name,
+            "settings": dict(self.settings),
+            "last_seen": self.last_seen,
+            "app_version": self.app_version,
+        }
+
+
+def _int(code: str):
+    """An int that is not a bool."""
+
+    def check(value: Any) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise vol.Invalid(code)
+        return value
+
+    return check
+
+
+def _bool(code: str):
+    """A real bool, never 0/1 or a string."""
+
+    def check(value: Any) -> bool:
+        if not isinstance(value, bool):
+            raise vol.Invalid(code)
+        return value
+
+    return check
+
+
+def _one_of(options: tuple[str, ...], code: str):
+    def check(value: Any) -> str:
+        if not isinstance(value, str) or value not in options:
+            raise vol.Invalid(code)
+        return value
+
+    return check
+
+
+def _text(max_len: int, code: str):
+    """1..max_len characters, not blank, no control characters."""
+
+    def check(value: Any) -> str:
+        if (
+            not isinstance(value, str)
+            or not 1 <= len(value) <= max_len
+            or not value.strip()
+            or any(unicodedata.category(ch) == "Cc" for ch in value)
+        ):
+            raise vol.Invalid(code)
+        return value
+
+    return check
+
+
+def validate_uuid4(value: Any, code: str = "invalid_id") -> str:
+    """A canonical lowercase uuid4 string."""
+    if not isinstance(value, str):
+        raise vol.Invalid(code)
+    try:
+        parsed = uuid.UUID(value)
+    except ValueError:
+        raise vol.Invalid(code) from None
+    if parsed.version != 4 or str(parsed) != value:
+        raise vol.Invalid(code)
+    return value
+
+
+def validate_catalogue_id(value: Any, code: str = "invalid_id") -> str:
+    """A catalogue id: ^[a-z0-9_]{1,48}$ (ASCII)."""
+    if not isinstance(value, str) or not _CATALOGUE_ID_RE.fullmatch(value):
+        raise vol.Invalid(code)
+    return value
+
+
+def _year(value: Any) -> int | None:
+    if value is None:
+        return None
+    _int("invalid_year")(value)
+    if not YEAR_MIN <= value <= YEAR_MAX:
+        raise vol.Invalid("invalid_year")
+    return value
+
+
+def _no_deleted_flag(value: Any) -> bool:
+    # A date is deleted with `delete_date`, never by an upsert carrying deleted=true.
+    if value is not False:
+        raise vol.Invalid("invalid_deleted")
+    return value
+
+
+_FAMILY_DATE_SCHEMA = vol.Schema(
+    {
+        vol.Required("id"): validate_uuid4,
+        vol.Required("name"): _text(NAME_MAX, "invalid_name"),
+        vol.Required("kind"): _one_of(DATE_KINDS, "invalid_kind"),
+        vol.Required("month"): _int("invalid_month"),
+        vol.Required("day"): _int("invalid_day"),
+        vol.Optional("year", default=None): _year,
+        # A client's time is accepted for compatibility and ignored: Home
+        # Assistant stamps every change with its own clock.
+        vol.Optional("updated_at"): object,
+        vol.Optional("deleted"): _no_deleted_flag,
+    }
+)
+
+
+def _short_reason(err: vol.Invalid) -> str:
+    """The first error's code; voluptuous adds paths and values we do not want."""
+    if isinstance(err, vol.MultipleInvalid):
+        err = err.errors[0]
+    if err.error_message in ("extra keys not allowed",):
+        return "unknown_field"
+    if err.error_message.startswith("required key not provided"):
+        return "missing_field"
+    return err.error_message
+
+
+def run_schema(schema: vol.Schema, data: Any) -> Any:
+    """Run a schema, re-raising any error as one short code."""
+    try:
+        return schema(data)
+    except vol.Invalid as err:
+        raise vol.Invalid(_short_reason(err)) from None
+
+
+def validate_family_date(data: dict) -> FamilyDate:
+    """Validate a family date from a client. `updated_at` is left empty for the store to stamp."""
+    if not isinstance(data, dict):
+        raise vol.Invalid("invalid_date")
+    clean = run_schema(_FAMILY_DATE_SCHEMA, data)
+    month, day = clean["month"], clean["day"]
+    if not 1 <= month <= 12:
+        raise vol.Invalid("invalid_month")
+    if not 1 <= day <= calendar.monthrange(_LEAP_YEAR, month)[1]:
+        raise vol.Invalid("invalid_day")
+    return FamilyDate(
+        id=clean["id"],
+        name=clean["name"],
+        kind=clean["kind"],
+        month=month,
+        day=day,
+        year=clean["year"],
+        updated_at="",
+    )
+
+
+def validate_device_name(value: Any) -> str:
+    """A device name: 1-40 characters, no control characters."""
+    return _text(DEVICE_NAME_MAX, "invalid_name")(value)
+
+
+def validate_device_kind(value: Any) -> str:
+    """kiosk or tv."""
+    return _one_of(DEVICE_KINDS, "invalid_kind")(value)
+
+
+def validate_app_version(value: Any) -> str | None:
+    """An app version string, or None."""
+    if value is None:
+        return None
+    return _text(APP_VERSION_MAX, "invalid_app_version")(value)
+
+
+def _hhmm(value: Any) -> str:
+    if not isinstance(value, str) or not _TIME_RE.fullmatch(value):
+        raise vol.Invalid("invalid_time")
+    return value
+
+
+_SETTINGS_SCHEMAS = {
+    DEVICE_KIND_KIOSK: vol.Schema(
+        {
+            vol.Optional(SETTING_PHOTO_INTERVAL): _one_of(
+                PHOTO_INTERVALS, "invalid_photo_interval"
+            ),
+            vol.Optional(SETTING_NIGHT_START): _hhmm,
+            vol.Optional(SETTING_NIGHT_END): _hhmm,
+            vol.Optional(SETTING_MIC_CORNER): _one_of(MIC_CORNERS, "invalid_mic_corner"),
+            vol.Optional(SETTING_VOICE_ENABLED): _bool("invalid_voice_enabled"),
+        }
+    ),
+    DEVICE_KIND_TV: vol.Schema(
+        {
+            vol.Optional(SETTING_PHOTO_INTERVAL): _one_of(
+                PHOTO_INTERVALS, "invalid_photo_interval"
+            ),
+        }
+    ),
+}
+
+
+def default_settings(kind: str) -> dict[str, Any]:
+    """A fresh copy of the default settings for a device kind."""
+    validate_device_kind(kind)
+    return dict(KIOSK_DEFAULTS if kind == DEVICE_KIND_KIOSK else TV_DEFAULTS)
+
+
+def validate_settings(kind: str, partial: dict) -> dict[str, Any]:
+    """Validate some of a device's settings. Unknown keys and bad values raise vol.Invalid."""
+    validate_device_kind(kind)
+    if not isinstance(partial, dict):
+        raise vol.Invalid("invalid_settings")
+    return dict(run_schema(_SETTINGS_SCHEMAS[kind], partial))
+
+
+_CATALOGUE_ITEM_SCHEMA = vol.Schema(
+    {
+        vol.Required("id"): validate_catalogue_id,
+        vol.Required("kind"): _one_of(CATALOGUE_KINDS, "invalid_kind"),
+        vol.Required("label_en"): _text(LABEL_MAX, "invalid_label"),
+        vol.Required("label_hi"): _text(LABEL_MAX, "invalid_label"),
+        vol.Required("default_on"): _bool("invalid_default_on"),
+    }
+)
+
+
+def validate_catalogue_item(data: Any) -> dict[str, Any]:
+    """One festival or holiday in the published catalogue."""
+    if not isinstance(data, dict):
+        raise vol.Invalid("invalid_item")
+    return dict(run_schema(_CATALOGUE_ITEM_SCHEMA, data))
