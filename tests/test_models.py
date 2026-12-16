@@ -1,0 +1,135 @@
+"""Tests for the pure data model and its validation."""
+
+from __future__ import annotations
+
+import pytest
+import voluptuous as vol
+
+from custom_components.kitchen_kiosk import const, models
+
+from .common import date_item
+
+
+def test_date_validation_limits():
+    # Rejected: name too long, control character, impossible days, out-of-range year.
+    for bad in (
+        date_item(name="A" * 61),
+        date_item(name="As\x07ha"),
+        date_item(name=""),
+        date_item(name="   "),
+        date_item(month=4, day=31),
+        date_item(month=2, day=30),
+        date_item(month=13, day=1),
+        date_item(month=0, day=1),
+        date_item(day=0),
+        date_item(year=1899),
+        date_item(year=2101),
+        date_item(kind="wedding"),
+        date_item(id="not-a-uuid"),
+        date_item(id="3f1c2a7e-8b4d-1c1e-9f2a-1b2c3d4e5f60"),  # uuid1, not uuid4
+        date_item(month=True),
+        date_item(day="12"),
+        date_item(extra="x"),
+    ):
+        with pytest.raises(vol.Invalid) as err:
+            models.validate_family_date(bad)
+        # The reason is short and never echoes the name.
+        assert "Asha" not in str(err.value)
+        assert len(str(err.value)) <= 40
+
+    # Accepted: 29 Feb, a null year, kind "other", a 60-char name, the year bounds.
+    leap = models.validate_family_date(date_item(month=2, day=29, year=None))
+    assert (leap.month, leap.day, leap.year) == (2, 29, None)
+    assert models.validate_family_date(date_item(kind="other")).kind == "other"
+    assert models.validate_family_date(date_item(kind="anniversary")).kind == "anniversary"
+    assert models.validate_family_date(date_item(name="R" * 60)).name == "R" * 60
+    assert models.validate_family_date(date_item(year=1900)).year == 1900
+    assert models.validate_family_date(date_item(year=2100)).year == 2100
+    no_year = date_item()
+    del no_year["year"]
+    assert models.validate_family_date(no_year).year is None
+
+    parsed = models.validate_family_date(date_item(name="Ravi"))
+    assert isinstance(parsed, models.FamilyDate)
+    assert parsed.name == "Ravi"
+    assert parsed.deleted is False
+
+
+def test_settings_defaults_and_rejects():
+    assert models.default_settings("kiosk") == {
+        "photo_interval": "DAILY",
+        "night_start": "23:00",
+        "night_end": "06:00",
+        "mic_corner": "RIGHT",
+        "voice_enabled": False,
+    }
+    assert models.default_settings("tv") == {"photo_interval": "H1"}
+    assert const.PHOTO_INTERVALS == ("M5", "M10", "M30", "H1", "H3", "DAILY")
+
+    for bad in (
+        {"night_start": "24:00"},
+        {"night_end": "6:00"},
+        {"night_start": "23:60"},
+        {"night_start": "２３:00"},  # full-width digits are not [0-9]
+        {"photo_interval": "M7"},
+        {"mic_corner": "TOP"},
+        {"voice_enabled": "yes"},
+        {"voice_enabled": 1},
+        {"brightness": 5},
+    ):
+        with pytest.raises(vol.Invalid):
+            models.validate_settings("kiosk", bad)
+
+    # A TV has only a photo interval.
+    with pytest.raises(vol.Invalid):
+        models.validate_settings("tv", {"mic_corner": "LEFT"})
+    with pytest.raises(vol.Invalid):
+        models.validate_settings("toaster", {"photo_interval": "H1"})
+
+    assert models.validate_settings(
+        "kiosk", {"night_start": "22:30", "mic_corner": "LEFT", "voice_enabled": True}
+    ) == {"night_start": "22:30", "mic_corner": "LEFT", "voice_enabled": True}
+    assert models.validate_settings("tv", {"photo_interval": "M30"}) == {
+        "photo_interval": "M30"
+    }
+
+
+def test_diet_options():
+    assert const.DIET_OPTIONS == (
+        "not_set",
+        "vegetarian",
+        "jain",
+        "eggetarian",
+        "non_vegetarian",
+        "vegan",
+    )
+    assert const.DEFAULT_DIET == "not_set"
+
+
+def test_name_rejects_format_and_separator_characters_but_keeps_joiners():
+    for bad in ("As‮ha", "As ha", "As ha", "As\x00ha", "As﻿ha", "As​ha"):
+        with pytest.raises(vol.Invalid) as err:
+            models.validate_family_date(date_item(name=bad))
+        assert str(err.value) == "invalid_name"
+    # Devanagari needs ZWJ (U+200D) and ZWNJ (U+200C).
+    with_zwj = "अनु‍ज"
+    assert models.validate_family_date(date_item(name=with_zwj)).name == with_zwj
+    with_zwnj = "क‌ष"
+    assert models.validate_family_date(date_item(name=with_zwnj)).name == with_zwnj
+    # The same rule covers device names.
+    with pytest.raises(vol.Invalid):
+        models.validate_device_name("Kitchen‮")
+    assert models.validate_device_name("रसोई‍") == "रसोई‍"
+
+
+def test_upsert_with_deleted_true_is_refused():
+    with pytest.raises(vol.Invalid) as err:
+        models.validate_family_date(date_item(deleted=True))
+    assert str(err.value) == "invalid_deleted"
+    assert models.validate_family_date(date_item(deleted=False)).deleted is False
+
+
+def test_unknown_field_reason():
+    with pytest.raises(vol.Invalid) as err:
+        models.validate_family_date(date_item(colour="red"))
+    assert str(err.value) == "unknown_field"
