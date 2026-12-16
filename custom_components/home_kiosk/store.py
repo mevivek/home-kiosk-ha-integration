@@ -37,6 +37,7 @@ from .const import (
     CHANGE_LOG_SIZE,
     DEFAULT_DEVICE_NAMES,
     DEFAULT_DIET,
+    DEVICE_KIND_TV,
     DIET_OPTIONS,
     MAX_CATALOGUE,
     MAX_DEVICES,
@@ -116,6 +117,9 @@ class KioskStore:
         self._diet: dict[str, Any] = {"value": DEFAULT_DIET, "updated_at": None}
         self._devices: dict[str, Device] = {}
         self._rejections: dict[str, int] = {}
+        # device_id -> the Home Assistant refresh token id minted when that TV
+        # was paired. Server-side only: never in a snapshot or change.
+        self._paired_tokens: dict[str, str] = {}
         # Memory only. Revisions at or below the floor are no longer replayable.
         self._changes: deque[dict[str, Any]] = deque()
         self._log_floor = 0
@@ -149,6 +153,9 @@ class KioskStore:
                     device, settings=normalize_settings(device.kind, device.settings)
                 )
             self._rejections = dict(saved.get("rejections", {}))
+            self._paired_tokens = {
+                str(k): str(v) for k, v in saved.get("paired_tokens", {}).items()
+            }
         # The change log did not survive the restart: new epoch, empty log.
         self._changes.clear()
         self._log_floor = self._revision
@@ -172,6 +179,7 @@ class KioskStore:
             "diet": dict(self._diet),
             "devices": [d.as_dict() for d in self._devices.values()],
             "rejections": dict(self._rejections),
+            "paired_tokens": dict(self._paired_tokens),
         }
 
     @callback
@@ -526,11 +534,85 @@ class KioskStore:
         return self._commit([{"type": "device", "device": updated.as_dict()}])
 
     async def async_remove_device(self, device_id: str) -> int:
-        """Forget a device."""
+        """Forget a device and revoke its paired TV token, if any."""
+        return self.forget_device(device_id)
+
+    @callback
+    def forget_device(self, device_id: str) -> int:
+        """Forget a device and revoke its paired TV token, if any (sync form)."""
         self._device(device_id)
         del self._devices[device_id]
+        self.revoke_paired_token(device_id)
         _LOGGER.debug("Removed device %s", device_id)
         return self._commit([{"type": "device_removed", "device_id": device_id}])
+
+    # ------------------------------------------------------------------ paired TVs
+
+    def paired_token_id(self, device_id: str) -> str | None:
+        """The refresh token id minted for this paired TV, or None."""
+        return self._paired_tokens.get(device_id)
+
+    @callback
+    def set_paired_token(self, device_id: str, refresh_token_id: str) -> None:
+        """Remember the refresh token id minted for a paired TV."""
+        self._paired_tokens[device_id] = refresh_token_id
+        self._schedule_save()
+
+    @callback
+    def revoke_paired_token(self, device_id: str, only_id: str | None = None) -> bool:
+        """Revoke and forget a TV's paired refresh token. True if one was known.
+
+        With `only_id`, act only when the stored id is that one (so a newer
+        pairing's token is never touched).
+        """
+        token_id = self._paired_tokens.get(device_id)
+        if token_id is None or (only_id is not None and token_id != only_id):
+            return False
+        del self._paired_tokens[device_id]
+        self._schedule_save()
+        refresh = self.hass.auth.async_get_refresh_token(token_id)
+        if refresh is not None:
+            self.hass.auth.async_remove_refresh_token(refresh)
+        _LOGGER.debug("Revoked a paired TV token")
+        return True
+
+    async def async_add_paired_device(self, device_id: str, name: str, user_id: str) -> Device:
+        """Create or update a paired TV, named and bound to the TV user.
+
+        Raises vol.Invalid for a bad id or name, KioskStoreError
+        `device_kind_mismatch` when the id is a kiosk and `too_many_devices`
+        when a new device would pass the limit.
+        """
+        self.check_paired_device(device_id)
+        name = validate_device_name(name)
+        now = self._now()
+        existing = self._devices.get(device_id)
+        if existing is not None:
+            device = replace(existing, name=name, owner_user_id=user_id, last_seen=now)
+        else:
+            device = Device(
+                device_id=device_id,
+                kind=DEVICE_KIND_TV,
+                name=name,
+                settings=default_settings(DEVICE_KIND_TV),
+                last_seen=now,
+                app_version=None,
+                owner_user_id=user_id,
+            )
+            _LOGGER.debug("Paired new tv device %s", device_id)
+        self._devices[device_id] = device
+        self._commit([{"type": "device", "device": device.as_dict()}])
+        return device
+
+    def check_paired_device(self, device_id: str) -> None:
+        """Raise unless `device_id` could be added or updated as a paired TV."""
+        validate_uuid4(device_id)
+        existing = self._devices.get(device_id)
+        if existing is None:
+            if len(self._devices) >= MAX_DEVICES:
+                raise KioskStoreError("too_many_devices")
+        elif existing.kind != DEVICE_KIND_TV:
+            raise KioskStoreError("device_kind_mismatch")
 
     # ------------------------------------------------------------------ tombstones
 

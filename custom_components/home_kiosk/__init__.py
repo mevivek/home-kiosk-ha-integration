@@ -13,6 +13,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 
 from .const import DEVICE_KIND_KIOSK, DOMAIN, PLATFORMS
+from .http import async_register_pair_view
+from .pairing import DATA_PAIRING, PairingManager
 from .panel import async_register_panel, async_unregister_panel
 from .services import async_register_services, async_unregister_services
 from .store import KioskStore, KioskStoreError
@@ -61,6 +63,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _sync_device_registry(hass, entry, store)
 
     entry.async_on_unload(store.async_add_listener(on_store_change))
+    hass.data.setdefault(DATA_PAIRING, {})[entry.entry_id] = PairingManager(hass, entry, store)
+    async_register_pair_view(hass)
     async_register_commands(hass)
     async_register_services(hass)
     await async_register_panel(hass)
@@ -69,11 +73,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """End subscriptions, stop the purge timer, flush any pending save and drop the store."""
+    """End subscriptions and pairings, stop the purge timer, flush any pending save, drop the store.
+
+    Open pairings are cancelled and every uncollected TV token is revoked
+    before the store's last save. Collected TV tokens keep working.
+    """
     async_end_subscriptions(hass, entry.entry_id)
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if not unloaded:
         return False
+    managers = hass.data.get(DATA_PAIRING, {})
+    manager: PairingManager | None = managers.pop(entry.entry_id, None)
+    if manager is not None:
+        await manager.shutdown()
+    if not managers:
+        hass.data.pop(DATA_PAIRING, None)
     domain_data = hass.data.get(DOMAIN, {})
     store: KioskStore | None = domain_data.pop(entry.entry_id, None)
     if store is not None:
@@ -88,7 +102,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_remove_config_entry_device(
     hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.DeviceEntry
 ) -> bool:
-    """Allow deleting a registered kiosk or TV from HA (and remove it from the store)."""
+    """Allow deleting a registered kiosk or TV from HA (and remove it from the store).
+
+    Removing a paired TV also revokes its token (the store does it).
+    """
     if (DOMAIN, config_entry.entry_id) in device_entry.identifiers:
         return False
     store: KioskStore | None = hass.data.get(DOMAIN, {}).get(config_entry.entry_id)
