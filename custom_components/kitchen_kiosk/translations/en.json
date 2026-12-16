@@ -29,5 +29,89 @@
         }
       }
     }
+  },
+  "entity": {
+    "calendar": {
+      "family_dates": {
+        "name": "Family dates"
+      }
+    }
+  },
+  "selector": {
+    "family_date_kind": {
+      "options": {
+        "birthday": "Birthday",
+        "anniversary": "Anniversary",
+        "other": "Other"
+      }
+    }
+  },
+  "services": {
+    "add_family_date": {
+      "name": "Add family date",
+      "description": "Adds a yearly birthday, anniversary or other date. Only administrators and users allowed to edit Kitchen Kiosk may call it; automations may too.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "What to show, up to 60 characters."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "Birthday, anniversary or other."
+        },
+        "month": {
+          "name": "Month",
+          "description": "Month number, 1 to 12."
+        },
+        "day": {
+          "name": "Day",
+          "description": "Day of the month. 29 February is allowed."
+        },
+        "year": {
+          "name": "Year",
+          "description": "The year it began, 1900 to 2100. Leave empty if unknown."
+        }
+      }
+    },
+    "update_family_date": {
+      "name": "Update family date",
+      "description": "Changes a family date. Fields you leave out stay as they are. Send year as empty to clear it.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "The id returned when the date was added."
+        },
+        "name": {
+          "name": "Name",
+          "description": "What to show, up to 60 characters."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "Birthday, anniversary or other."
+        },
+        "month": {
+          "name": "Month",
+          "description": "Month number, 1 to 12."
+        },
+        "day": {
+          "name": "Day",
+          "description": "Day of the month. 29 February is allowed."
+        },
+        "year": {
+          "name": "Year",
+          "description": "The year it began, 1900 to 2100."
+        }
+      }
+    },
+    "delete_family_date": {
+      "name": "Delete family date",
+      "description": "Removes a family date.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "The id returned when the date was added."
+        }
+      }
+    }
   }
 }

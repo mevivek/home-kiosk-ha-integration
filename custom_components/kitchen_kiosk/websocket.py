@@ -35,6 +35,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 
+from .auth import is_writer
 from .const import (
     API_VERSION,
     APP_VERSION_MAX,
@@ -184,14 +185,7 @@ def _changes_view(changes: list[dict[str, Any]], admin: bool) -> list[dict[str, 
 
 
 def _is_writer(connection: websocket_api.ActiveConnection, entry: ConfigEntry) -> bool:
-    user = connection.user
-    if user is None:
-        return False
-    if user.is_admin:
-        return True
-    # Read live: there is no options update listener.
-    writers = entry.options.get(CONF_WRITER_USER_IDS) or []
-    return isinstance(writers, list) and user.id in writers
+    return is_writer(entry, connection.user)
 
 
 type _Handler = Callable[
