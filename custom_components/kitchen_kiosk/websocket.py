@@ -456,6 +456,15 @@ async def ws_sync_status(hass, connection, msg_id, data, entry, store) -> None:
     connection.send_result(msg_id, {"rejections": dict(store.rejection_counts)})
 
 
+@_command("kitchen_kiosk/writers", {}, admin=True, api_version_required=False)
+async def ws_writers(hass, connection, msg_id, data, entry, store) -> None:
+    """Return configured writer user ids (admin)."""
+    connection.send_result(
+        msg_id,
+        {"user_ids": list(entry.options.get(CONF_WRITER_USER_IDS, []))},
+    )
+
+
 _COMMANDS = (
     ws_register,
     ws_device_settings,
@@ -467,6 +476,7 @@ _COMMANDS = (
     ws_remove_device,
     ws_set_writers,
     ws_sync_status,
+    ws_writers,
 )
 
 

@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 
 from .const import DEVICE_KIND_KIOSK, DOMAIN, PLATFORMS
+from .panel import async_register_panel, async_unregister_panel
 from .services import async_register_services, async_unregister_services
 from .store import KioskStore, KioskStoreError
 from .websocket import async_end_subscriptions, async_register_commands
@@ -62,6 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(store.async_add_listener(on_store_change))
     async_register_commands(hass)
     async_register_services(hass)
+    await async_register_panel(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -79,6 +81,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not domain_data:
         hass.data.pop(DOMAIN, None)
         async_unregister_services(hass)
+        async_unregister_panel(hass)
     return True
 
 

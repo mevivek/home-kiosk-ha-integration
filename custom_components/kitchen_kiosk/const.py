@@ -132,6 +132,9 @@ HA_UI_USER: Final = "ha_ui"
 SERVICE_ADD_DATE: Final = "add_family_date"
 SERVICE_UPDATE_DATE: Final = "update_family_date"
 SERVICE_DELETE_DATE: Final = "delete_family_date"
+PANEL_URL_PATH: Final = "kitchen-kiosk"
+PANEL_COMPONENT: Final = "kitchen-kiosk-panel"
+PANEL_STATIC_URL: Final = "/kitchen_kiosk_static/kitchen-kiosk-panel.js"
 PLATFORMS: Final = [
     Platform.CALENDAR,
     Platform.SWITCH,
