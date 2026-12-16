@@ -1,8 +1,8 @@
-"""The Kitchen Kiosk integration.
+"""The Home Kiosk integration.
 
 Loads the shared store into `hass.data[DOMAIN][entry_id]`, keeps the HA device
 registry in sync with registered kiosks and TVs, purges expired tombstones once
-a day and registers the kitchen_kiosk/* WebSocket commands, platforms and
+a day and registers the home_kiosk/* WebSocket commands, platforms and
 family-date services.
 """
 
@@ -30,7 +30,7 @@ def _sync_device_registry(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, device.device_id)},
             name=device.name,
-            manufacturer="Kitchen Kiosk",
+            manufacturer="Home Kiosk",
             model="Kiosk" if device.kind == DEVICE_KIND_KIOSK else "TV",
             sw_version=device.app_version,
         )

@@ -1,1 +1,1 @@
-"""Tests for the Kitchen Kiosk integration."""
+"""Tests for the Home Kiosk integration."""

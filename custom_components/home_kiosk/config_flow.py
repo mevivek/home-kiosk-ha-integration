@@ -41,8 +41,8 @@ def _schema(users: list[tuple[str, str]], default: list[str]) -> vol.Schema:
     )
 
 
-class KitchenKioskConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Set up Kitchen Kiosk once per Home Assistant."""
+class HomeKioskConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Set up Home Kiosk once per Home Assistant."""
 
     VERSION = 1
 
@@ -52,7 +52,7 @@ class KitchenKioskConfigFlow(ConfigFlow, domain=DOMAIN):
         users = await _eligible_users(self.hass)
         if user_input is not None:
             return self.async_create_entry(
-                title="Kitchen Kiosk",
+                title="Home Kiosk",
                 data={},
                 options={CONF_WRITER_USER_IDS: list(user_input[CONF_WRITER_USER_IDS])},
             )
@@ -62,10 +62,10 @@ class KitchenKioskConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
-        return KitchenKioskOptionsFlow()
+        return HomeKioskOptionsFlow()
 
 
-class KitchenKioskOptionsFlow(OptionsFlow):
+class HomeKioskOptionsFlow(OptionsFlow):
     """Choose which users may change shared data (admins always may)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

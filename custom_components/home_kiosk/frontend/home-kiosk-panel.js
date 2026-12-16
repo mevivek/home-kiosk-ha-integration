@@ -1,4 +1,4 @@
-/* Kitchen Kiosk Home Assistant admin panel. Plain ES module, no external dependencies or URLs. */
+/* Home Kiosk Home Assistant admin panel. Plain ES module, no external dependencies or URLs. */
 
 const API_VERSION = 1;
 
@@ -49,7 +49,7 @@ function uuid4() {
   return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
 }
 
-class KitchenKioskPanel extends HTMLElement {
+class HomeKioskPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -259,7 +259,7 @@ class KitchenKioskPanel extends HTMLElement {
     `;
     const root = el("div", "wrap");
     const header = el("div", "header");
-    header.appendChild(el("h1", null, "Kitchen Kiosk"));
+    header.appendChild(el("h1", null, "Home Kiosk"));
     const refreshBtn = el("button", "secondary", "Refresh");
     refreshBtn.type = "button";
     refreshBtn.addEventListener("click", () => this._bootstrap());
@@ -303,7 +303,7 @@ class KitchenKioskPanel extends HTMLElement {
       await this._loadAll();
       await this._subscribe();
     } catch (err) {
-      this._setStatus(err && err.message ? err.message : "Could not load Kitchen Kiosk.", true);
+      this._setStatus(err && err.message ? err.message : "Could not load Home Kiosk.", true);
     } finally {
       this._loading = false;
     }
@@ -311,9 +311,9 @@ class KitchenKioskPanel extends HTMLElement {
 
   async _loadAll() {
     const [snap, status, writers, users] = await Promise.all([
-      this._send({ type: "kitchen_kiosk/snapshot", api_version: API_VERSION }),
-      this._send({ type: "kitchen_kiosk/sync_status" }),
-      this._send({ type: "kitchen_kiosk/writers" }).catch(() => ({ user_ids: [] })),
+      this._send({ type: "home_kiosk/snapshot", api_version: API_VERSION }),
+      this._send({ type: "home_kiosk/sync_status" }),
+      this._send({ type: "home_kiosk/writers" }).catch(() => ({ user_ids: [] })),
       this._send({ type: "config/auth/list" }).catch(() => []),
     ]);
     this._snapshot = snap;
@@ -332,7 +332,7 @@ class KitchenKioskPanel extends HTMLElement {
     this._unsub = await this._hass.connection.subscribeMessage(
       (event) => {
         if (event && event.ended) {
-          this._setStatus("Kitchen Kiosk reloaded; click Refresh.", false);
+          this._setStatus("Home Kiosk reloaded; click Refresh.", false);
           return;
         }
         if (event && event.resync) {
@@ -344,7 +344,7 @@ class KitchenKioskPanel extends HTMLElement {
         }
       },
       {
-        type: "kitchen_kiosk/subscribe",
+        type: "home_kiosk/subscribe",
         api_version: API_VERSION,
         after_revision: this._snapshot.revision,
         epoch: this._snapshot.epoch,
@@ -386,7 +386,7 @@ class KitchenKioskPanel extends HTMLElement {
   async _applyEdits(edits, okMessage) {
     try {
       const res = await this._send({
-        type: "kitchen_kiosk/apply",
+        type: "home_kiosk/apply",
         api_version: API_VERSION,
         edits,
       });
@@ -668,7 +668,7 @@ class KitchenKioskPanel extends HTMLElement {
       renameBtn.addEventListener("click", async () => {
         try {
           await this._send({
-            type: "kitchen_kiosk/rename_device",
+            type: "home_kiosk/rename_device",
             device_id: d.device_id,
             name: nameIn.value.trim(),
           });
@@ -685,7 +685,7 @@ class KitchenKioskPanel extends HTMLElement {
       removeBtn.addEventListener("click", async () => {
         if (!globalThis.confirm(`Remove "${d.name}"?`)) return;
         try {
-          await this._send({ type: "kitchen_kiosk/remove_device", device_id: d.device_id });
+          await this._send({ type: "home_kiosk/remove_device", device_id: d.device_id });
           this._setStatus("Device removed.", false);
         } catch (err) {
           this._setStatus(err && err.message ? err.message : "Remove failed.", true);
@@ -768,7 +768,7 @@ class KitchenKioskPanel extends HTMLElement {
   async _saveDeviceSetting(deviceId, partial) {
     try {
       await this._send({
-        type: "kitchen_kiosk/device_settings",
+        type: "home_kiosk/device_settings",
         api_version: API_VERSION,
         device_id: deviceId,
         settings: partial,
@@ -809,7 +809,7 @@ class KitchenKioskPanel extends HTMLElement {
     saveBtn.addEventListener("click", async () => {
       try {
         const res = await this._send({
-          type: "kitchen_kiosk/set_writers",
+          type: "home_kiosk/set_writers",
           user_ids: Array.from(selected),
         });
         this._writerIds = new Set((res && res.user_ids) || []);
@@ -843,6 +843,6 @@ class KitchenKioskPanel extends HTMLElement {
   }
 }
 
-if (!customElements.get("kitchen-kiosk-panel")) {
-  customElements.define("kitchen-kiosk-panel", KitchenKioskPanel);
+if (!customElements.get("home-kiosk-panel")) {
+  customElements.define("home-kiosk-panel", HomeKioskPanel);
 }

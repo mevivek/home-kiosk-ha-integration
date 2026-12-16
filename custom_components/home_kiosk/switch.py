@@ -142,7 +142,7 @@ class CatalogueShowSwitch(KioskHubEntity, SwitchEntity):
         super().__init__(entry, store)
         self._kind = kind
         self._item_id = item_id
-        self._attr_unique_id = f"kitchen_kiosk_show_{kind}_{item_id}"
+        self._attr_unique_id = f"home_kiosk_show_{kind}_{item_id}"
 
     def _item(self) -> dict | None:
         for item in self._store.catalogue:
@@ -200,7 +200,7 @@ class CatalogueArtSwitch(KioskHubEntity, SwitchEntity):
     def __init__(self, entry: ConfigEntry, store: KioskStore, item_id: str) -> None:
         super().__init__(entry, store)
         self._item_id = item_id
-        self._attr_unique_id = f"kitchen_kiosk_art_{item_id}"
+        self._attr_unique_id = f"home_kiosk_art_{item_id}"
 
     def _item(self) -> dict | None:
         for item in self._store.catalogue:
@@ -257,7 +257,7 @@ class DeviceVoiceSwitch(KioskDeviceEntity, SwitchEntity):
         self, entry: ConfigEntry, store: KioskStore, device_id: str
     ) -> None:
         super().__init__(entry, store, device_id)
-        self._attr_unique_id = f"kitchen_kiosk_{device_id}_voice_enabled"
+        self._attr_unique_id = f"home_kiosk_{device_id}_voice_enabled"
 
     @property
     def is_on(self) -> bool | None:

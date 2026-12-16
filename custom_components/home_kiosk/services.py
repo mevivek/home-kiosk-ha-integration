@@ -1,4 +1,4 @@
-"""kitchen_kiosk.add/update/delete_family_date.
+"""home_kiosk.add/update/delete_family_date.
 
 Unlike the Calendar screen, the services check the caller, taken straight
 from the service call (never from an entity): an admin or a listed writer
@@ -31,8 +31,8 @@ from .store import KioskStore
 
 _LOGGER = logging.getLogger(__name__)
 
-_REFUSED = "Only an administrator or a user allowed to edit Kitchen Kiosk can change family dates."
-_NOT_SET_UP = "Kitchen Kiosk is not set up."
+_REFUSED = "Only an administrator or a user allowed to edit Home Kiosk can change family dates."
+_NOT_SET_UP = "Home Kiosk is not set up."
 _INVALID = "The family date is not valid."
 _UNKNOWN = "That family date does not exist."
 

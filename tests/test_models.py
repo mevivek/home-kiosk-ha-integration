@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import voluptuous as vol
 
-from custom_components.kitchen_kiosk import const, models
+from custom_components.home_kiosk import const, models
 
 from .common import date_item
 

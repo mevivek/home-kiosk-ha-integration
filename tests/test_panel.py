@@ -1,4 +1,4 @@
-"""Tests for the Kitchen Kiosk sidebar panel registration and static JS."""
+"""Tests for the Home Kiosk sidebar panel registration and static JS."""
 
 from __future__ import annotations
 
@@ -7,14 +7,14 @@ import re
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.kitchen_kiosk.const import DOMAIN, PANEL_STATIC_URL, PANEL_URL_PATH
+from custom_components.home_kiosk.const import DOMAIN, PANEL_STATIC_URL, PANEL_URL_PATH
 
 PANEL_JS = (
     Path(__file__).resolve().parent.parent
     / "custom_components"
-    / "kitchen_kiosk"
+    / "home_kiosk"
     / "frontend"
-    / "kitchen-kiosk-panel.js"
+    / "home-kiosk-panel.js"
 )
 
 
@@ -28,9 +28,9 @@ async def test_panel_registered_admin_only_and_removed_on_unload(hass):
     assert PANEL_URL_PATH in panels
     panel = panels[PANEL_URL_PATH]
     assert panel.require_admin is True
-    assert panel.sidebar_title == "Kitchen Kiosk"
-    assert panel.sidebar_icon == "mdi:silverware-fork-knife"
-    assert panel.config["_panel_custom"]["name"] == "kitchen-kiosk-panel"
+    assert panel.sidebar_title == "Home Kiosk"
+    assert panel.sidebar_icon == "mdi:tablet-dashboard"
+    assert panel.config["_panel_custom"]["name"] == "home-kiosk-panel"
     assert panel.config["_panel_custom"]["module_url"].startswith(f"{PANEL_STATIC_URL}?v=")
 
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -53,7 +53,7 @@ async def test_static_js_served(hass, hass_client):
     resp = await client.get(PANEL_STATIC_URL)
     assert resp.status == 200
     body = await resp.text()
-    assert "class KitchenKioskPanel" in body
+    assert "class HomeKioskPanel" in body
     assert body == PANEL_JS.read_text(encoding="utf-8")
 
 
@@ -72,7 +72,7 @@ async def test_writers_ws_admin_only(hass, hass_ws_client, hass_admin_user):
     await hass.async_block_till_done()
 
     admin_client = await hass_ws_client(hass)
-    await admin_client.send_json_auto_id({"type": "kitchen_kiosk/writers"})
+    await admin_client.send_json_auto_id({"type": "home_kiosk/writers"})
     resp = await admin_client.receive_json()
     assert resp["success"] is True
     assert resp["result"] == {"user_ids": ["u-writer"]}
@@ -82,7 +82,7 @@ async def test_writers_ws_admin_only(hass, hass_ws_client, hass_admin_user):
     other_client = await hass_ws_client(
         hass, hass.auth.async_create_access_token(refresh_token)
     )
-    await other_client.send_json_auto_id({"type": "kitchen_kiosk/writers"})
+    await other_client.send_json_auto_id({"type": "home_kiosk/writers"})
     denied = await other_client.receive_json()
     assert denied["success"] is False
     assert denied["error"]["code"] == "unauthorized"

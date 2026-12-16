@@ -1,6 +1,6 @@
 {
-  "domain": "kitchen_kiosk",
-  "name": "Kitchen Kiosk",
+  "domain": "home_kiosk",
+  "name": "Home Kiosk",
   "codeowners": ["@mevivek"],
   "config_flow": true,
   "dependencies": ["websocket_api", "http", "frontend", "panel_custom"],

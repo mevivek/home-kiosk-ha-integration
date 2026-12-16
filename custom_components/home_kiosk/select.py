@@ -94,7 +94,7 @@ class DevicePhotoIntervalSelect(KioskDeviceEntity, SelectEntity):
         self, entry: ConfigEntry, store: KioskStore, device_id: str
     ) -> None:
         super().__init__(entry, store, device_id)
-        self._attr_unique_id = f"kitchen_kiosk_{device_id}_photo_interval"
+        self._attr_unique_id = f"home_kiosk_{device_id}_photo_interval"
         self._attr_options = [opt.lower() for opt in PHOTO_INTERVALS]
 
     @property
@@ -118,7 +118,7 @@ class DeviceMicCornerSelect(KioskDeviceEntity, SelectEntity):
         self, entry: ConfigEntry, store: KioskStore, device_id: str
     ) -> None:
         super().__init__(entry, store, device_id)
-        self._attr_unique_id = f"kitchen_kiosk_{device_id}_mic_corner"
+        self._attr_unique_id = f"home_kiosk_{device_id}_mic_corner"
         self._attr_options = [opt.lower() for opt in MIC_CORNERS]
 
     @property

@@ -11,12 +11,12 @@ from homeassistant.components.calendar import CalendarEntityFeature
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from custom_components.kitchen_kiosk.const import DOMAIN
-from custom_components.kitchen_kiosk.store import KioskStore
+from custom_components.home_kiosk.const import DOMAIN
+from custom_components.home_kiosk.store import KioskStore
 
 from .common import date_item, new_id
 
-ENTITY_ID = "calendar.kitchen_kiosk_family_dates"
+ENTITY_ID = "calendar.home_kiosk_family_dates"
 UTC = timezone.utc
 
 
@@ -44,9 +44,9 @@ async def test_entity_registered_on_hub_device(hass, setup):
     entry, _store, entity = setup
     registry = er.async_get(hass)
     reg = registry.async_get(ENTITY_ID)
-    assert reg.unique_id == "kitchen_kiosk_family_dates"
+    assert reg.unique_id == "home_kiosk_family_dates"
     device = dr.async_get(hass).async_get(reg.device_id)
-    assert device.name == "Kitchen Kiosk hub"
+    assert device.name == "Home Kiosk hub"
     assert entity.supported_features == (
         CalendarEntityFeature.CREATE_EVENT
         | CalendarEntityFeature.UPDATE_EVENT

@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN, PANEL_COMPONENT, PANEL_STATIC_URL, PANEL_URL_PATH
 
-_PANEL_JS = Path(__file__).parent / "frontend" / "kitchen-kiosk-panel.js"
+_PANEL_JS = Path(__file__).parent / "frontend" / "home-kiosk-panel.js"
 _MANIFEST = Path(__file__).parent / "manifest.json"
 _STATIC_REGISTERED_KEY = f"{DOMAIN}_static_registered"
 
@@ -37,13 +37,13 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         hass,
         frontend_url_path=PANEL_URL_PATH,
         webcomponent_name=PANEL_COMPONENT,
-        sidebar_title="Kitchen Kiosk",
-        sidebar_icon="mdi:silverware-fork-knife",
+        sidebar_title="Home Kiosk",
+        sidebar_icon="mdi:tablet-dashboard",
         module_url=f"{PANEL_STATIC_URL}?v={version}",
         require_admin=True,
     )
 
 
 def async_unregister_panel(hass: HomeAssistant) -> None:
-    """Remove the Kitchen Kiosk sidebar panel on unload."""
+    """Remove the Home Kiosk sidebar panel on unload."""
     frontend.async_remove_panel(hass, PANEL_URL_PATH, warn_if_unknown=False)

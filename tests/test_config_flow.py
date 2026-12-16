@@ -7,8 +7,8 @@ from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.kitchen_kiosk.const import DOMAIN
-from custom_components.kitchen_kiosk.store import KioskStore
+from custom_components.home_kiosk.const import DOMAIN
+from custom_components.home_kiosk.store import KioskStore
 
 WRITERS = "writer_user_ids"
 
@@ -45,9 +45,9 @@ async def test_single_instance(hass):
     assert result["reason"] == "single_instance_allowed"
 
 
-async def test_default_writer_is_kitchen_kiosk_user(hass):
+async def test_default_writer_is_home_kiosk_user(hass):
     await _add_user(hass, "Asha")
-    kiosk = await _add_user(hass, "kitchen-kiosk")
+    kiosk = await _add_user(hass, "home-kiosk")
 
     result = await _start(hass)
     assert result["type"] is FlowResultType.FORM
@@ -56,7 +56,7 @@ async def test_default_writer_is_kitchen_kiosk_user(hass):
     assert result["options"][WRITERS] == [kiosk.id]
 
 
-async def test_no_kitchen_kiosk_user_means_empty_default(hass):
+async def test_no_home_kiosk_user_means_empty_default(hass):
     await _add_user(hass, "Asha")
     result = await _start(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})

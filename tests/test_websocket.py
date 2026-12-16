@@ -1,4 +1,4 @@
-"""Tests for the kitchen_kiosk/* WebSocket API (the security boundary).
+"""Tests for the home_kiosk/* WebSocket API (the security boundary).
 
 All names are invented. Users: the default client is an admin; `writer` is a
 non-admin user named in the writer option; `reader` and `other` are
@@ -13,8 +13,8 @@ from types import SimpleNamespace
 import pytest
 from pytest_homeassistant_custom_component.common import CLIENT_ID, MockConfigEntry, MockUser
 
-from custom_components.kitchen_kiosk import const
-from custom_components.kitchen_kiosk.const import DOMAIN
+from custom_components.home_kiosk import const
+from custom_components.home_kiosk.const import DOMAIN
 
 from .common import date_item, new_id
 
@@ -82,7 +82,7 @@ async def _register(client, device_id=None, kind="kiosk", app_version="1.0.0") -
     return await _call(
         client,
         {
-            "type": "kitchen_kiosk/register",
+            "type": "home_kiosk/register",
             "api_version": API,
             "device_id": device_id or new_id(),
             "kind": kind,
@@ -100,7 +100,7 @@ async def test_register_and_snapshot_roundtrip(hass, env):
     assert result == {
         "api_version": API,
         "device_id": device_id,
-        "name": "Kitchen",
+        "name": "Kiosk",
         "settings": dict(const.KIOSK_DEFAULTS),
     }
 
@@ -115,7 +115,7 @@ async def test_register_and_snapshot_roundtrip(hass, env):
     await env.store.async_apply([{"op": "delete_date", "id": gone}], env.writer_user.id)
 
     # Any signed-in user may read.
-    snap = _ok(await _call(env.reader, {"type": "kitchen_kiosk/snapshot", "api_version": API}))
+    snap = _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API}))
     assert set(snap) == {
         "api_version",
         "epoch",
@@ -135,7 +135,7 @@ async def test_register_and_snapshot_roundtrip(hass, env):
     assert device["device_id"] == device_id
     # The binding is shown to admins only.
     assert "owner_user_id" not in device
-    admin_snap = _ok(await _call(env.admin, {"type": "kitchen_kiosk/snapshot", "api_version": API}))
+    admin_snap = _ok(await _call(env.admin, {"type": "home_kiosk/snapshot", "api_version": API}))
     assert admin_snap["devices"][0]["owner_user_id"] == env.writer_user.id
     # Rejection counts are not in the snapshot (admin-only sync_status has them).
     assert "rejections" not in snap
@@ -144,12 +144,12 @@ async def test_register_and_snapshot_roundtrip(hass, env):
 async def test_api_version_mismatch(hass, env):
     device_id = new_id()
     commands = [
-        {"type": "kitchen_kiosk/register", "device_id": device_id, "kind": "kiosk", "app_version": None},
-        {"type": "kitchen_kiosk/snapshot"},
-        {"type": "kitchen_kiosk/subscribe", "after_revision": 0},
-        {"type": "kitchen_kiosk/apply", "edits": []},
-        {"type": "kitchen_kiosk/publish_catalogue", "items": []},
-        {"type": "kitchen_kiosk/device_settings", "device_id": device_id, "settings": {}},
+        {"type": "home_kiosk/register", "device_id": device_id, "kind": "kiosk", "app_version": None},
+        {"type": "home_kiosk/snapshot"},
+        {"type": "home_kiosk/subscribe", "after_revision": 0},
+        {"type": "home_kiosk/apply", "edits": []},
+        {"type": "home_kiosk/publish_catalogue", "items": []},
+        {"type": "home_kiosk/device_settings", "device_id": device_id, "settings": {}},
     ]
     for client in (env.admin, env.writer):
         for command in commands:
@@ -165,7 +165,7 @@ async def test_api_version_mismatch(hass, env):
     # Admin commands may carry api_version too, and it is checked.
     resp = await _call(
         env.admin,
-        {"type": "kitchen_kiosk/rename_device", "api_version": 2, "device_id": device_id, "name": "Hall"},
+        {"type": "home_kiosk/rename_device", "api_version": 2, "device_id": device_id, "name": "Hall"},
     )
     assert _err(resp) == "api_version_mismatch"
 
@@ -178,11 +178,11 @@ async def test_apply_refused_for_non_writer(hass, env):
     before = env.store.snapshot()
 
     for client in (env.reader, env.other):
-        resp = await _call(client, {"type": "kitchen_kiosk/apply", "api_version": API, "edits": edits})
+        resp = await _call(client, {"type": "home_kiosk/apply", "api_version": API, "edits": edits})
         assert _err(resp) == "unauthorized"
         resp = await _call(
             client,
-            {"type": "kitchen_kiosk/publish_catalogue", "api_version": API, "items": [_catalogue_item()]},
+            {"type": "home_kiosk/publish_catalogue", "api_version": API, "items": [_catalogue_item()]},
         )
         assert _err(resp) == "unauthorized"
 
@@ -192,14 +192,14 @@ async def test_apply_refused_for_non_writer(hass, env):
     assert dict(env.store.rejection_counts) == {}
 
     # The writer may.
-    result = _ok(await _call(env.writer, {"type": "kitchen_kiosk/apply", "api_version": API, "edits": edits}))
+    result = _ok(await _call(env.writer, {"type": "home_kiosk/apply", "api_version": API, "edits": edits}))
     assert result == {"revision": 1, "rejected": []}
 
     # Options are read live: dropping the writer takes effect on the next call.
     hass.config_entries.async_update_entry(env.entry, options={const.CONF_WRITER_USER_IDS: []})
     resp = await _call(
         env.writer,
-        {"type": "kitchen_kiosk/apply", "api_version": API, "edits": [{"op": "set_diet", "value": "jain"}]},
+        {"type": "home_kiosk/apply", "api_version": API, "edits": [{"op": "set_diet", "value": "jain"}]},
     )
     assert _err(resp) == "unauthorized"
     assert env.store.revision == 1
@@ -212,7 +212,7 @@ async def test_admin_may_write(hass, env):
         await _call(
             env.admin,
             {
-                "type": "kitchen_kiosk/apply",
+                "type": "home_kiosk/apply",
                 "api_version": API,
                 "edits": [
                     {"op": "upsert_date", "date": date_item()},
@@ -225,7 +225,7 @@ async def test_admin_may_write(hass, env):
     result = _ok(
         await _call(
             env.admin,
-            {"type": "kitchen_kiosk/publish_catalogue", "api_version": API, "items": [_catalogue_item()]},
+            {"type": "home_kiosk/publish_catalogue", "api_version": API, "items": [_catalogue_item()]},
         )
     )
     assert result == {"revision": 2}
@@ -234,7 +234,7 @@ async def test_admin_may_write(hass, env):
     # A bad catalogue item refuses the whole publish, without echoing it.
     bad = {**_catalogue_item("diwali"), "label_en": SECRET_NAME * 11}
     resp = await _call(
-        env.admin, {"type": "kitchen_kiosk/publish_catalogue", "api_version": API, "items": [bad]}
+        env.admin, {"type": "home_kiosk/publish_catalogue", "api_version": API, "items": [bad]}
     )
     assert _err(resp) == "invalid_format"
     assert SECRET_NAME not in resp["error"]["message"]
@@ -251,7 +251,7 @@ async def test_device_settings_only_own_and_valid(hass, env):
 
     def settings_call(settings, target=device_id):
         return {
-            "type": "kitchen_kiosk/device_settings",
+            "type": "home_kiosk/device_settings",
             "api_version": API,
             "device_id": target,
             "settings": settings,
@@ -356,7 +356,7 @@ async def test_legacy_unbound_device_settings_admin_only(hass, env):
     assert env.store.get_device(device_id).owner_user_id is None
     revision = env.store.revision
     call = {
-        "type": "kitchen_kiosk/device_settings",
+        "type": "home_kiosk/device_settings",
         "api_version": API,
         "device_id": device_id,
         "settings": {"mic_corner": "LEFT"},
@@ -379,7 +379,7 @@ async def test_subscribe_replays_after_revision_and_unsubscribes(hass, env):
     epoch = store.epoch
     baseline = len(store._listeners)
 
-    sub = {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 1, "epoch": epoch}
+    sub = {"type": "home_kiosk/subscribe", "api_version": API, "after_revision": 1, "epoch": epoch}
     await env.reader.send_json_auto_id(sub)
     resp = await env.reader.receive_json(timeout=RECV_TIMEOUT)
     sub_id = resp["id"]
@@ -421,7 +421,7 @@ async def test_subscribe_replays_after_revision_and_unsubscribes(hass, env):
 
 
 async def test_subscribe_resync_when_gap_too_old(hass, env, monkeypatch):
-    from custom_components.kitchen_kiosk import store as store_module
+    from custom_components.home_kiosk import store as store_module
 
     monkeypatch.setattr(store_module, "CHANGE_LOG_SIZE", 2)
     store = env.store
@@ -439,7 +439,7 @@ async def test_subscribe_resync_when_gap_too_old(hass, env, monkeypatch):
         assert unsub["success"] is True
         return event
 
-    base = {"type": "kitchen_kiosk/subscribe", "api_version": API}
+    base = {"type": "home_kiosk/subscribe", "api_version": API}
     # Older than the kept log.
     assert await first_event({**base, "after_revision": 0, "epoch": store.epoch}) == {"resync": True}
     # Another epoch (from before a restart), or none at all.
@@ -466,17 +466,17 @@ async def test_admin_only_commands_refuse_non_admin(hass, env):
     revision = env.store.revision
     options = dict(env.entry.options)
     admin_cmds = [
-        {"type": "kitchen_kiosk/rename_device", "device_id": device_id, "name": "Hall"},
-        {"type": "kitchen_kiosk/remove_device", "device_id": device_id},
-        {"type": "kitchen_kiosk/set_writers", "user_ids": [env.other_user.id]},
-        {"type": "kitchen_kiosk/sync_status"},
+        {"type": "home_kiosk/rename_device", "device_id": device_id, "name": "Hall"},
+        {"type": "home_kiosk/remove_device", "device_id": device_id},
+        {"type": "home_kiosk/set_writers", "user_ids": [env.other_user.id]},
+        {"type": "home_kiosk/sync_status"},
     ]
     for client in (env.writer, env.reader):
         for command in admin_cmds:
             assert _err(await _call(client, command)) == "unauthorized"
     assert env.store.revision == revision
     assert dict(env.entry.options) == options
-    assert [d.name for d in env.store.devices] == ["Kitchen"]
+    assert [d.name for d in env.store.devices] == ["Kiosk"]
 
     # Admins may.
     result = _ok(await _call(env.admin, admin_cmds[0]))
@@ -515,24 +515,24 @@ async def test_schema_rejects_oversize_batches(hass, env):
     edit = {"op": "set_diet", "value": "jain"}
     too_many = [edit] * (const.MAX_EDITS_PER_APPLY + 1)
     # A non-writer is refused before the size is even looked at.
-    resp = await _call(env.reader, {"type": "kitchen_kiosk/apply", "api_version": API, "edits": too_many})
+    resp = await _call(env.reader, {"type": "home_kiosk/apply", "api_version": API, "edits": too_many})
     assert _err(resp) == "unauthorized"
-    resp = await _call(env.writer, {"type": "kitchen_kiosk/apply", "api_version": API, "edits": too_many})
+    resp = await _call(env.writer, {"type": "home_kiosk/apply", "api_version": API, "edits": too_many})
     assert _err(resp) == "limit_exceeded"
     items = [_catalogue_item(f"f{i}") for i in range(const.MAX_CATALOGUE + 1)]
     resp = await _call(
-        env.writer, {"type": "kitchen_kiosk/publish_catalogue", "api_version": API, "items": items}
+        env.writer, {"type": "home_kiosk/publish_catalogue", "api_version": API, "items": items}
     )
     assert _err(resp) == "limit_exceeded"
     # Wrong types anywhere are format errors.
     bad_calls = [
-        {"type": "kitchen_kiosk/apply", "api_version": API, "edits": {"op": "set_diet"}},
-        {"type": "kitchen_kiosk/apply", "api_version": API},
-        {"type": "kitchen_kiosk/apply", "api_version": API, "edits": [], "extra": 1},
-        {"type": "kitchen_kiosk/publish_catalogue", "api_version": API, "items": "holi"},
-        {"type": "kitchen_kiosk/snapshot", "api_version": API, "extra": SECRET_NAME},
+        {"type": "home_kiosk/apply", "api_version": API, "edits": {"op": "set_diet"}},
+        {"type": "home_kiosk/apply", "api_version": API},
+        {"type": "home_kiosk/apply", "api_version": API, "edits": [], "extra": 1},
+        {"type": "home_kiosk/publish_catalogue", "api_version": API, "items": "holi"},
+        {"type": "home_kiosk/snapshot", "api_version": API, "extra": SECRET_NAME},
         {
-            "type": "kitchen_kiosk/device_settings",
+            "type": "home_kiosk/device_settings",
             "api_version": API,
             "device_id": new_id(),
             "settings": {f"k{i}": i for i in range(50)},
@@ -547,17 +547,17 @@ async def test_schema_rejects_oversize_batches(hass, env):
 async def test_errors_never_echo_input(hass, env, caplog):
     caplog.set_level(logging.DEBUG)
     payloads = [
-        {"type": "kitchen_kiosk/snapshot", "api_version": API, SECRET_NAME: SECRET_NAME},
-        {"type": "kitchen_kiosk/apply", "api_version": SECRET_NAME, "edits": []},
-        {"type": "kitchen_kiosk/apply", "api_version": API, "edits": SECRET_NAME},
-        {"type": "kitchen_kiosk/register", "api_version": API, "device_id": SECRET_NAME, "kind": "kiosk"},
+        {"type": "home_kiosk/snapshot", "api_version": API, SECRET_NAME: SECRET_NAME},
+        {"type": "home_kiosk/apply", "api_version": SECRET_NAME, "edits": []},
+        {"type": "home_kiosk/apply", "api_version": API, "edits": SECRET_NAME},
+        {"type": "home_kiosk/register", "api_version": API, "device_id": SECRET_NAME, "kind": "kiosk"},
         {
-            "type": "kitchen_kiosk/device_settings",
+            "type": "home_kiosk/device_settings",
             "api_version": API,
             "device_id": new_id(),
             "settings": {"night_start": SECRET_NAME},
         },
-        {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 0, "epoch": SECRET_NAME * 9},
+        {"type": "home_kiosk/subscribe", "api_version": API, "after_revision": 0, "epoch": SECRET_NAME * 9},
     ]
     for payload in payloads:
         resp = await _call(env.admin, payload)
@@ -568,7 +568,7 @@ async def test_errors_never_echo_input(hass, env, caplog):
         await _call(
             env.admin,
             {
-                "type": "kitchen_kiosk/apply",
+                "type": "home_kiosk/apply",
                 "api_version": API,
                 "edits": [{"op": "upsert_date", "date": date_item(name=SECRET_NAME, month=13)}],
             },
@@ -581,13 +581,13 @@ async def test_errors_never_echo_input(hass, env, caplog):
 async def test_not_loaded_is_not_found(hass, env):
     assert await hass.config_entries.async_unload(env.entry.entry_id)
     await hass.async_block_till_done()
-    resp = await _call(env.admin, {"type": "kitchen_kiosk/snapshot", "api_version": API})
+    resp = await _call(env.admin, {"type": "home_kiosk/snapshot", "api_version": API})
     assert _err(resp) == "not_found"
 
 
 async def test_owner_hidden_from_non_admin_events(hass, env):
     def sub(epoch=None):
-        return {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 0, "epoch": epoch}
+        return {"type": "home_kiosk/subscribe", "api_version": API, "after_revision": 0, "epoch": epoch}
 
     device_id = new_id()
     _ok(await _register(env.writer, device_id))
@@ -611,7 +611,7 @@ async def test_owner_hidden_from_non_admin_events(hass, env):
 
 
 async def test_subscriptions_capped_per_connection(hass, env):
-    base = {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 0}
+    base = {"type": "home_kiosk/subscribe", "api_version": API, "after_revision": 0}
     baseline = len(env.store._listeners)
     ids = []
     for _ in range(const.MAX_SUBSCRIPTIONS_PER_CONNECTION):
@@ -637,7 +637,7 @@ async def test_unload_ends_subscriptions(hass, env):
     # Platform and hub entities listen to the store too: count only subscriptions on top of them.
     base = len(store._listeners)
     assert base >= 1
-    sub = {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 0, "epoch": store.epoch}
+    sub = {"type": "home_kiosk/subscribe", "api_version": API, "after_revision": 0, "epoch": store.epoch}
     await env.reader.send_json_auto_id(dict(sub))
     resp = await env.reader.receive_json(timeout=RECV_TIMEOUT)
     sub_id = resp["id"]

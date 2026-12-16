@@ -11,12 +11,12 @@ from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.kitchen_kiosk.const import DOMAIN
+from custom_components.home_kiosk.const import DOMAIN
 
 from .common import date_item, new_id
 
 SECRET_NAME = "Ashavari"
-ENTITY_ID = "calendar.kitchen_kiosk_family_dates"
+ENTITY_ID = "calendar.home_kiosk_family_dates"
 
 
 @pytest.fixture

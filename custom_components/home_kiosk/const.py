@@ -1,4 +1,4 @@
-"""Constants for the Kitchen Kiosk integration."""
+"""Constants for the Home Kiosk integration."""
 
 from __future__ import annotations
 
@@ -8,14 +8,14 @@ from typing import Final
 
 from homeassistant.const import Platform
 
-DOMAIN: Final = "kitchen_kiosk"
+DOMAIN: Final = "home_kiosk"
 
 # The WebSocket API version. Clients on a different major version get
 # `api_version_mismatch` and stay read-only.
 API_VERSION: Final = 1
 
-# Storage (.storage/kitchen_kiosk).
-STORAGE_KEY: Final = "kitchen_kiosk"
+# Storage (.storage/home_kiosk).
+STORAGE_KEY: Final = "home_kiosk"
 STORAGE_VERSION: Final = 1
 SAVE_DELAY_SECONDS: Final = 1
 
@@ -36,9 +36,9 @@ MAX_EDITS_PER_APPLY: Final = 100
 MAX_DEVICES: Final = 20
 # New device ids one user who is neither a writer nor an admin may register.
 MAX_DEVICES_PER_NON_WRITER: Final = 3
-# Open kitchen_kiosk/subscribe subscriptions on one WebSocket connection.
+# Open home_kiosk/subscribe subscriptions on one WebSocket connection.
 MAX_SUBSCRIPTIONS_PER_CONNECTION: Final = 3
-# Writer user ids accepted by kitchen_kiosk/set_writers.
+# Writer user ids accepted by home_kiosk/set_writers.
 MAX_WRITERS: Final = 50
 # Keys in one device_settings call (the kiosk has 5 settings).
 MAX_SETTINGS_KEYS: Final = 10
@@ -87,7 +87,7 @@ DEVICE_KIND_KIOSK: Final = "kiosk"
 DEVICE_KIND_TV: Final = "tv"
 DEVICE_KINDS: Final = (DEVICE_KIND_KIOSK, DEVICE_KIND_TV)
 DEFAULT_DEVICE_NAMES: Final = MappingProxyType({
-    DEVICE_KIND_KIOSK: "Kitchen",
+    DEVICE_KIND_KIOSK: "Kiosk",
     DEVICE_KIND_TV: "Living room TV",
 })
 
@@ -118,13 +118,13 @@ ERR_LIMIT_EXCEEDED: Final = "limit_exceeded"
 
 # Config entry options.
 CONF_WRITER_USER_IDS: Final = "writer_user_ids"
-DEFAULT_WRITER_USER_NAME: Final = "kitchen-kiosk"
+DEFAULT_WRITER_USER_NAME: Final = "home-kiosk"
 
 # Calendar, entities and services.
-HUB_DEVICE_NAME: Final = "Kitchen Kiosk hub"
-CALENDAR_UNIQUE_ID: Final = "kitchen_kiosk_family_dates"
-FESTIVAL_ART_UNIQUE_ID: Final = "kitchen_kiosk_festival_art"
-DIET_UNIQUE_ID: Final = "kitchen_kiosk_diet"
+HUB_DEVICE_NAME: Final = "Home Kiosk hub"
+CALENDAR_UNIQUE_ID: Final = "home_kiosk_family_dates"
+FESTIVAL_ART_UNIQUE_ID: Final = "home_kiosk_festival_art"
+DIET_UNIQUE_ID: Final = "home_kiosk_diet"
 # Rejection-count attribution for edits made in Home Assistant's Calendar screen.
 CALENDAR_UI_USER: Final = "ha_calendar_ui"
 # Attribution when a hub entity (switch/select) changes without a Context user id.
@@ -132,9 +132,9 @@ HA_UI_USER: Final = "ha_ui"
 SERVICE_ADD_DATE: Final = "add_family_date"
 SERVICE_UPDATE_DATE: Final = "update_family_date"
 SERVICE_DELETE_DATE: Final = "delete_family_date"
-PANEL_URL_PATH: Final = "kitchen-kiosk"
-PANEL_COMPONENT: Final = "kitchen-kiosk-panel"
-PANEL_STATIC_URL: Final = "/kitchen_kiosk_static/kitchen-kiosk-panel.js"
+PANEL_URL_PATH: Final = "home-kiosk"
+PANEL_COMPONENT: Final = "home-kiosk-panel"
+PANEL_STATIC_URL: Final = "/home_kiosk_static/home-kiosk-panel.js"
 PLATFORMS: Final = [
     Platform.CALENDAR,
     Platform.SWITCH,

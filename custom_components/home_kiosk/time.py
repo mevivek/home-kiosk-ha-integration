@@ -63,7 +63,7 @@ class DeviceNightTimeEntity(KioskDeviceEntity, TimeEntity):
         super().__init__(entry, store, device_id)
         self._key = key
         self._attr_translation_key = key
-        self._attr_unique_id = f"kitchen_kiosk_{device_id}_{key}"
+        self._attr_unique_id = f"home_kiosk_{device_id}_{key}"
 
     @property
     def native_value(self) -> time | None:

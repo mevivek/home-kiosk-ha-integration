@@ -114,7 +114,7 @@ class FamilyDatesCalendar(KioskHubEntity, CalendarEntity):
     def __init__(self, entry: ConfigEntry, store: KioskStore) -> None:
         super().__init__(entry, store)
         self._attr_unique_id = CALENDAR_UNIQUE_ID
-        # Fixed so the id is `calendar.kitchen_kiosk_family_dates`, not prefixed
+        # Fixed so the id is `calendar.home_kiosk_family_dates`, not prefixed
         # with the hub device name.
         self.entity_id = f"calendar.{CALENDAR_UNIQUE_ID}"
 

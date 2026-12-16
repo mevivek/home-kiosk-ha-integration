@@ -1,4 +1,4 @@
-"""Data model and validation for Kitchen Kiosk. Pure: no Home Assistant state.
+"""Data model and validation for Home Kiosk. Pure: no Home Assistant state.
 
 Validation errors are `vol.Invalid` with a short code as the message. A message
 never echoes the rejected value, so it is safe to return to a client or log.

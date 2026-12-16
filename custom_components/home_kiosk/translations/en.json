@@ -2,18 +2,18 @@
   "config": {
     "step": {
       "user": {
-        "title": "Kitchen Kiosk",
+        "title": "Home Kiosk",
         "description": "Choose who may change the shared family dates and settings. Administrators can always change them. You can change this later.",
         "data": {
           "writer_user_ids": "Users who may edit"
         },
         "data_description": {
-          "writer_user_ids": "Pick the Home Assistant user that the kitchen device signs in as. Only active, non-system users are listed."
+          "writer_user_ids": "Pick the Home Assistant user that the kiosk device signs in as. Only active, non-system users are listed."
         }
       }
     },
     "abort": {
-      "single_instance_allowed": "Kitchen Kiosk is already set up. Only one instance is allowed."
+      "single_instance_allowed": "Home Kiosk is already set up. Only one instance is allowed."
     }
   },
   "options": {
@@ -104,7 +104,7 @@
   "services": {
     "add_family_date": {
       "name": "Add family date",
-      "description": "Adds a yearly birthday, anniversary or other date. Only administrators and users allowed to edit Kitchen Kiosk may call it; automations may too.",
+      "description": "Adds a yearly birthday, anniversary or other date. Only administrators and users allowed to edit Home Kiosk may call it; automations may too.",
       "fields": {
         "name": {
           "name": "Name",

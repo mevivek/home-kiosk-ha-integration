@@ -1,6 +1,6 @@
 """KioskStore: the integration's shared data, its revision and change log.
 
-Everything is kept in `.storage/kitchen_kiosk`. Home Assistant stamps every
+Everything is kept in `.storage/home_kiosk`. Home Assistant stamps every
 applied change with its own clock, and the last change to reach it wins.
 Deleted family dates stay as tombstones for 30 days.
 
@@ -285,7 +285,7 @@ class KioskStore:
             try:
                 listener()
             except Exception:
-                _LOGGER.exception("Kitchen Kiosk store listener failed")
+                _LOGGER.exception("Home Kiosk store listener failed")
         return self._revision
 
     @staticmethod

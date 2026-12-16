@@ -6,8 +6,8 @@ import json
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.kitchen_kiosk.const import API_VERSION, DOMAIN
-from custom_components.kitchen_kiosk.diagnostics import async_get_config_entry_diagnostics
+from custom_components.home_kiosk.const import API_VERSION, DOMAIN
+from custom_components.home_kiosk.diagnostics import async_get_config_entry_diagnostics
 
 from .common import date_item, new_id
 

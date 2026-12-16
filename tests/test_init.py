@@ -9,8 +9,8 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
-from custom_components.kitchen_kiosk.const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
-from custom_components.kitchen_kiosk.store import KioskStore
+from custom_components.home_kiosk.const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
+from custom_components.home_kiosk.store import KioskStore
 
 from .common import date_item, new_id
 

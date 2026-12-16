@@ -1,4 +1,4 @@
-"""The kitchen_kiosk/* WebSocket API used by kiosks, TVs and the sidebar panel.
+"""The home_kiosk/* WebSocket API used by kiosks, TVs and the sidebar panel.
 
 This is the security boundary for the shared household data:
 
@@ -60,7 +60,7 @@ from .store import KioskStore, KioskStoreError
 
 _LOGGER = logging.getLogger(__name__)
 
-# entry_id -> {token: (connection, end)} for every open kitchen_kiosk/subscribe.
+# entry_id -> {token: (connection, end)} for every open home_kiosk/subscribe.
 DATA_SUBSCRIPTIONS = f"{DOMAIN}_subscriptions"
 
 _MESSAGES = {
@@ -254,7 +254,7 @@ def _command(
 
 
 @_command(
-    "kitchen_kiosk/register",
+    "home_kiosk/register",
     {
         vol.Required("device_id"): _str_max(_ID_MAX),
         vol.Required("kind"): _str_max(_KIND_MAX),
@@ -283,7 +283,7 @@ async def ws_register(hass, connection, msg_id, data, entry, store) -> None:
 
 
 @_command(
-    "kitchen_kiosk/device_settings",
+    "home_kiosk/device_settings",
     {
         vol.Required("device_id"): _str_max(_ID_MAX),
         vol.Required("settings"): _dict_max(MAX_SETTINGS_KEYS),
@@ -305,7 +305,7 @@ async def ws_device_settings(hass, connection, msg_id, data, entry, store) -> No
 # ---------------------------------------------------------------------- reading
 
 
-@_command("kitchen_kiosk/snapshot", {})
+@_command("home_kiosk/snapshot", {})
 async def ws_snapshot(hass, connection, msg_id, data, entry, store) -> None:
     """Everything a client needs, tombstones included. Rejection counts are not here."""
     snap = store.snapshot()
@@ -315,7 +315,7 @@ async def ws_snapshot(hass, connection, msg_id, data, entry, store) -> None:
 
 
 @_command(
-    "kitchen_kiosk/subscribe",
+    "home_kiosk/subscribe",
     {
         vol.Required("after_revision"): _int_min(0),
         vol.Optional("epoch", default=None): _optional_str_max(EPOCH_MAX),
@@ -373,7 +373,7 @@ async def ws_subscribe(hass, connection, msg_id, data, entry, store) -> None:
 
 
 @_command(
-    "kitchen_kiosk/apply",
+    "home_kiosk/apply",
     {vol.Required("edits"): _list_max(MAX_EDITS_PER_APPLY)},
     writer=True,
 )
@@ -384,7 +384,7 @@ async def ws_apply(hass, connection, msg_id, data, entry, store) -> None:
 
 
 @_command(
-    "kitchen_kiosk/publish_catalogue",
+    "home_kiosk/publish_catalogue",
     {vol.Required("items"): _list_max(MAX_CATALOGUE)},
     writer=True,
 )
@@ -398,7 +398,7 @@ async def ws_publish_catalogue(hass, connection, msg_id, data, entry, store) -> 
 
 
 @_command(
-    "kitchen_kiosk/rename_device",
+    "home_kiosk/rename_device",
     {
         vol.Required("device_id"): _str_max(_ID_MAX),
         vol.Required("name"): _str_max(DEVICE_NAME_MAX),
@@ -414,7 +414,7 @@ async def ws_rename_device(hass, connection, msg_id, data, entry, store) -> None
 
 
 @_command(
-    "kitchen_kiosk/remove_device",
+    "home_kiosk/remove_device",
     {vol.Required("device_id"): _str_max(_ID_MAX)},
     admin=True,
     api_version_required=False,
@@ -427,7 +427,7 @@ async def ws_remove_device(hass, connection, msg_id, data, entry, store) -> None
 
 
 @_command(
-    "kitchen_kiosk/set_writers",
+    "home_kiosk/set_writers",
     {vol.Required("user_ids"): _list_max(MAX_WRITERS)},
     admin=True,
     api_version_required=False,
@@ -450,13 +450,13 @@ async def ws_set_writers(hass, connection, msg_id, data, entry, store) -> None:
     connection.send_result(msg_id, {"user_ids": user_ids})
 
 
-@_command("kitchen_kiosk/sync_status", {}, admin=True, api_version_required=False)
+@_command("home_kiosk/sync_status", {}, admin=True, api_version_required=False)
 async def ws_sync_status(hass, connection, msg_id, data, entry, store) -> None:
     """Refused-edit counts per user id (admin). Counts only, never content."""
     connection.send_result(msg_id, {"rejections": dict(store.rejection_counts)})
 
 
-@_command("kitchen_kiosk/writers", {}, admin=True, api_version_required=False)
+@_command("home_kiosk/writers", {}, admin=True, api_version_required=False)
 async def ws_writers(hass, connection, msg_id, data, entry, store) -> None:
     """Return configured writer user ids (admin)."""
     connection.send_result(
@@ -494,6 +494,6 @@ def async_end_subscriptions(hass: HomeAssistant, entry_id: str) -> None:
 
 @callback
 def async_register_commands(hass: HomeAssistant) -> None:
-    """Register every kitchen_kiosk/* command. Safe to call again on reload."""
+    """Register every home_kiosk/* command. Safe to call again on reload."""
     for command in _COMMANDS:
         websocket_api.async_register_command(hass, command)

@@ -15,11 +15,11 @@ from .store import KioskStore
 
 
 def hub_device_info(entry: ConfigEntry) -> DeviceInfo:
-    """The "Kitchen Kiosk hub" device: one per config entry."""
+    """The "Home Kiosk hub" device: one per config entry."""
     return DeviceInfo(
         identifiers={(DOMAIN, entry.entry_id)},
         name=HUB_DEVICE_NAME,
-        manufacturer="Kitchen Kiosk",
+        manufacturer="Home Kiosk",
         entry_type=DeviceEntryType.SERVICE,
     )
 
@@ -29,7 +29,7 @@ def device_info_for(device: Device) -> DeviceInfo:
     return DeviceInfo(
         identifiers={(DOMAIN, device.device_id)},
         name=device.name,
-        manufacturer="Kitchen Kiosk",
+        manufacturer="Home Kiosk",
         model="Kiosk" if device.kind == DEVICE_KIND_KIOSK else "TV",
         sw_version=device.app_version,
     )
@@ -38,7 +38,7 @@ def device_info_for(device: Device) -> DeviceInfo:
 def _device_fallback_info(device_id: str) -> DeviceInfo:
     return DeviceInfo(
         identifiers={(DOMAIN, device_id)},
-        manufacturer="Kitchen Kiosk",
+        manufacturer="Home Kiosk",
     )
 
 

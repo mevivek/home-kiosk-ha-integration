@@ -66,7 +66,7 @@ class DeviceLastSeenSensor(KioskDeviceEntity, SensorEntity):
         self, entry: ConfigEntry, store: KioskStore, device_id: str
     ) -> None:
         super().__init__(entry, store, device_id)
-        self._attr_unique_id = f"kitchen_kiosk_{device_id}_last_seen"
+        self._attr_unique_id = f"home_kiosk_{device_id}_last_seen"
 
     @property
     def native_value(self) -> datetime | None:

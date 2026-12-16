@@ -11,8 +11,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-from custom_components.kitchen_kiosk import const
-from custom_components.kitchen_kiosk.store import KioskStore, KioskStoreError
+from custom_components.home_kiosk import const
+from custom_components.home_kiosk.store import KioskStore, KioskStoreError
 
 from .common import date_item, new_id
 
@@ -323,7 +323,7 @@ async def test_register_creates_then_updates_last_seen(hass, freezer):
     device = await store.async_register(kiosk_id, "kiosk", "1.4.0")
     assert device.device_id == kiosk_id
     assert device.kind == "kiosk"
-    assert device.name == "Kitchen"
+    assert device.name == "Kiosk"
     assert device.settings == const.KIOSK_DEFAULTS
     assert device.last_seen == "2026-12-16T08:00:00+00:00"
     assert device.app_version == "1.4.0"
@@ -336,7 +336,7 @@ async def test_register_creates_then_updates_last_seen(hass, freezer):
     again = await store.async_register(kiosk_id, "kiosk", "1.5.0")
     # A version change is a real change: one bump.
     assert store.revision == 3
-    assert again.name == "Kitchen"
+    assert again.name == "Kiosk"
     assert again.settings["voice_enabled"] is True
     assert again.last_seen == "2026-12-16T09:30:00+00:00"
     assert again.app_version == "1.5.0"
@@ -380,16 +380,16 @@ async def test_register_creates_then_updates_last_seen(hass, freezer):
 async def test_device_default_names_unique(hass):
     store = await _store(hass)
     names = [(await store.async_register(new_id(), "kiosk", None)).name for _ in range(3)]
-    assert names == ["Kitchen", "Kitchen 2", "Kitchen 3"]
+    assert names == ["Kiosk", "Kiosk 2", "Kiosk 3"]
     tvs = [(await store.async_register(new_id(), "tv", "0.1")).name for _ in range(2)]
     assert tvs == ["Living room TV", "Living room TV 2"]
     tv = next(d for d in store.snapshot()["devices"] if d["name"] == "Living room TV")
     assert tv["settings"] == const.TV_DEFAULTS == {"photo_interval": "H1"}
 
     # A freed name is reused.
-    kitchen = next(d for d in store.snapshot()["devices"] if d["name"] == "Kitchen")
-    await store.async_remove_device(kitchen["device_id"])
-    assert (await store.async_register(new_id(), "kiosk", None)).name == "Kitchen"
+    kiosk = next(d for d in store.snapshot()["devices"] if d["name"] == "Kiosk")
+    await store.async_remove_device(kiosk["device_id"])
+    assert (await store.async_register(new_id(), "kiosk", None)).name == "Kiosk"
 
     # At most 20 devices.
     while len(store.snapshot()["devices"]) < const.MAX_DEVICES:
@@ -729,7 +729,7 @@ async def test_unbound_saved_device_is_claimed_once(hass, hass_storage):
                 {
                     "device_id": kiosk_id,
                     "kind": "kiosk",
-                    "name": "Kitchen",
+                    "name": "Kiosk",
                     "settings": dict(const.KIOSK_DEFAULTS),
                     "last_seen": None,
                     "app_version": "1.0",

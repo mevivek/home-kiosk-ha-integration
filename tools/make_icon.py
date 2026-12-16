@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-OUT = Path(__file__).resolve().parent.parent / "custom_components" / "kitchen_kiosk" / "brand"
+OUT = Path(__file__).resolve().parent.parent / "custom_components" / "home_kiosk" / "brand"
 
 POT = (47, 79, 111, 255)      # slate blue
 LID = (111, 143, 175, 255)    # lighter blue, visible on dark themes
