@@ -4,11 +4,11 @@ A custom Home Assistant integration (`kitchen_kiosk`) that owns a household's sh
 
 Requires Home Assistant 2026.10.4 or newer.
 
-## Installation (HACS)
+## Installation (Home Assistant Marketplace)
 
-1. In Home Assistant, open **HACS** → menu (`⋮`) → **Custom repositories**.
+1. In Home Assistant (2026.10.4+), open the built-in **Marketplace** → menu (`⋮`) → **Custom repositories**.
 2. Add `https://github.com/mevivek/kitchen-kiosk-ha-integration` with category **Integration**.
-3. Search for **Kitchen Kiosk**, download it, and restart Home Assistant.
+3. Search for **Kitchen Kiosk**, install it, and restart Home Assistant.
 4. Open **Settings → Devices & services → Add integration → Kitchen Kiosk**.
 
 ## Writers and access control
