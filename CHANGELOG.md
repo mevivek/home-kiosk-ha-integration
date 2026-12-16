@@ -7,6 +7,9 @@ TV display support (the Home Kiosk TV screensaver app):
 - TV settings: `background_style` (`select`: `ATMOSPHERIC`, `AURORA`, `MINIMAL`; default `ATMOSPHERIC`) and `weather_entity` (`text`: empty or a `weather.*` entity id; default `weather.home`). The TV `photo_interval` setting is removed.
 - TV pairing endpoint `POST /api/home_kiosk/pair` (`start`, `poll`, `cancel`): LAN only, unauthenticated, rate limited per client IP, single-use 6-digit codes valid for 5 minutes, at most 3 open pairings. The long-lived token is handed to the TV once, for a dedicated read-only `Home Kiosk TV` user.
 - Admin WebSocket commands `home_kiosk/pair_pending`, `home_kiosk/pair_approve` and `home_kiosk/pair_cancel_all`.
+- Pairing approval errors: `invalid_code`, `too_many_tvs`, `tv_user_not_read_only`, `tv_user_inactive`; the endpoint answers `404 not_loaded` while the integration is unloaded.
+- The TV token is long-lived (10 years) and is revoked on re-pair or when the display is removed.
+- Network exposure: the pairing endpoint is the only unauthenticated route and is LAN-only; do not expose `/api/home_kiosk/pair` through a reverse proxy or tunnel.
 - **Pair a display** section in the admin sidebar panel.
 - `API_VERSION` stays `1`.
 

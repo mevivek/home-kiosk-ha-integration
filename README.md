@@ -50,7 +50,7 @@ Every command except the admin-only ones carries `api_version: 1`. Any other ver
 | `home_kiosk/writers` | | `user_ids` | admin |
 | `home_kiosk/sync_status` | | `rejections` (refused edits per user id) | admin |
 | `home_kiosk/pair_pending` | | `pending` (`age_s`, `remote` per open pairing; codes are never listed) | admin |
-| `home_kiosk/pair_approve` | `code` (6 digits), `name` (1-40 characters) | `device_id, name`; errors `invalid_code`, `too_many_tvs` | admin |
+| `home_kiosk/pair_approve` | `code` (6 digits), `name` (1-40 characters) | `device_id, name`; errors `invalid_code`, `too_many_tvs`, `tv_user_not_read_only` (the `Home Kiosk TV` user was given admin rights), `tv_user_inactive` (that user was deactivated), `unauthorized` | admin |
 | `home_kiosk/pair_cancel_all` | | | admin |
 
 Errors: `api_version_mismatch`, `unauthorized`, `invalid_format`, `not_found`, `limit_exceeded`. Error messages are fixed and never repeat what was sent.
@@ -72,8 +72,9 @@ The TV talks to `POST /api/home_kiosk/pair` with JSON (`start`, `poll`, `cancel`
 - At most 3 pairings are open at once; a new `start` from the same `device_id` replaces its open one (`409 too_many_open` otherwise). A pairing is cancelled after 5 wrong codes are typed in the panel.
 - Per client IP, per minute: 6 `start`, 40 `poll`, 10 `cancel` requests (`429 rate_limited`).
 - A TV with a different `api_version` gets `426 api_version`.
+- While the integration is unloaded or reloading, the endpoint answers `404 {"error":"not_loaded"}`.
 
-The panel never lists codes: read the code on the TV. Use **Cancel all** to close every open pairing. Removing the display in the panel or in Home Assistant revokes its access.
+The panel never lists codes: read the code on the TV. Use **Cancel all** to close every open pairing. The TV's token is long-lived (10 years). It is revoked when the TV pairs again and when you remove the display, either in the panel's Devices list or on the device's page in Home Assistant; a removed TV loses access immediately.
 
 ### TV settings
 
