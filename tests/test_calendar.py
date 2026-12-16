@@ -282,3 +282,32 @@ async def test_update_without_description_keeps_kind(hass, setup):
         did, {"dtstart": date(2027, 4, 12), "dtend": date(2027, 4, 13), "summary": "Renamed", "description": "Birthday"}
     )
     assert _live(store)[0].kind == "birthday"
+
+
+async def test_move_feb_29_to_feb_28_in_leap_year_view(hass, setup):
+    _entry, store, entity = setup
+    did = new_id()
+    await store.async_apply(
+        [{"op": "upsert_date", "date": date_item(id=did, name="Leap", kind="birthday", month=2, day=29, year=2000)}],
+        "u",
+    )
+    # In a leap year (2028) the UI shows 29 Feb, so moving to 28 Feb really changes the day.
+    await entity.async_update_event(
+        did, {"dtstart": date(2028, 2, 28), "dtend": date(2028, 3, 1), "summary": "Leap", "description": "Birthday"}
+    )
+    (d,) = _live(store)
+    assert (d.month, d.day, d.year) == (2, 28, 2000)
+
+
+async def test_future_birth_year_is_skipped_before_year_and_next_occurrence_waits(hass, setup, freezer):
+    _entry, store, entity = setup
+    did = new_id()
+    freezer.move_to("2027-06-01 12:00:00+00:00")
+    await store.async_apply(
+        [{"op": "upsert_date", "date": date_item(id=did, name="Future", kind="birthday", month=3, day=15, year=2030)}],
+        "u",
+    )
+    assert await entity.async_get_events(hass, _day(2027, 1, 1), _day(2030, 1, 1)) == []
+    events = await entity.async_get_events(hass, _day(2030, 1, 1), _day(2031, 1, 1))
+    assert [e.start for e in events] == [date(2030, 3, 15)]
+    assert entity.event is not None and entity.event.start == date(2030, 3, 15)

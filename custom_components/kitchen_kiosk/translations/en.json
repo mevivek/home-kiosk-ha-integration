@@ -35,6 +35,61 @@
       "family_dates": {
         "name": "Family dates"
       }
+    },
+    "switch": {
+      "festival_art": {
+        "name": "Festival art"
+      },
+      "festival_item_art": {
+        "name": "{name} art"
+      },
+      "voice_enabled": {
+        "name": "Voice"
+      }
+    },
+    "select": {
+      "diet": {
+        "name": "Diet",
+        "state": {
+          "not_set": "Not set",
+          "vegetarian": "Vegetarian",
+          "jain": "Jain",
+          "eggetarian": "Eggetarian",
+          "non_vegetarian": "Non-vegetarian",
+          "vegan": "Vegan"
+        }
+      },
+      "photo_interval": {
+        "name": "Photo interval",
+        "state": {
+          "m5": "5 min",
+          "m10": "10 min",
+          "m30": "30 min",
+          "h1": "1 hour",
+          "h3": "3 hours",
+          "daily": "Daily"
+        }
+      },
+      "mic_corner": {
+        "name": "Mic corner",
+        "state": {
+          "left": "Bottom left",
+          "right": "Bottom right"
+        }
+      }
+    },
+    "time": {
+      "night_start": {
+        "name": "Night starts"
+      },
+      "night_end": {
+        "name": "Night ends"
+      }
+    },
+    "sensor": {
+      "last_seen": {
+        "name": "Last seen"
+      }
     }
   },
   "selector": {

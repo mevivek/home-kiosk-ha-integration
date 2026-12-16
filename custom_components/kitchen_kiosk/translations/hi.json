@@ -35,6 +35,61 @@
       "family_dates": {
         "name": "पारिवारिक तिथियाँ"
       }
+    },
+    "switch": {
+      "festival_art": {
+        "name": "त्योहार कला"
+      },
+      "festival_item_art": {
+        "name": "{name} कला"
+      },
+      "voice_enabled": {
+        "name": "आवाज़"
+      }
+    },
+    "select": {
+      "diet": {
+        "name": "आहार",
+        "state": {
+          "not_set": "सेट नहीं",
+          "vegetarian": "शाकाहारी",
+          "jain": "जैन",
+          "eggetarian": "अंडाहारी",
+          "non_vegetarian": "मांसाहारी",
+          "vegan": "वीगन"
+        }
+      },
+      "photo_interval": {
+        "name": "फ़ोटो अंतराल",
+        "state": {
+          "m5": "5 मिनट",
+          "m10": "10 मिनट",
+          "m30": "30 मिनट",
+          "h1": "1 घंटा",
+          "h3": "3 घंटे",
+          "daily": "रोज़ाना"
+        }
+      },
+      "mic_corner": {
+        "name": "माइक कोना",
+        "state": {
+          "left": "नीचे बाएँ",
+          "right": "नीचे दाएँ"
+        }
+      }
+    },
+    "time": {
+      "night_start": {
+        "name": "रात शुरू"
+      },
+      "night_end": {
+        "name": "रात समाप्त"
+      }
+    },
+    "sensor": {
+      "last_seen": {
+        "name": "आख़िरी बार दिखा"
+      }
     }
   },
   "selector": {

@@ -120,12 +120,22 @@ ERR_LIMIT_EXCEEDED: Final = "limit_exceeded"
 CONF_WRITER_USER_IDS: Final = "writer_user_ids"
 DEFAULT_WRITER_USER_NAME: Final = "kitchen-kiosk"
 
-# Calendar and services.
+# Calendar, entities and services.
 HUB_DEVICE_NAME: Final = "Kitchen Kiosk hub"
 CALENDAR_UNIQUE_ID: Final = "kitchen_kiosk_family_dates"
+FESTIVAL_ART_UNIQUE_ID: Final = "kitchen_kiosk_festival_art"
+DIET_UNIQUE_ID: Final = "kitchen_kiosk_diet"
 # Rejection-count attribution for edits made in Home Assistant's Calendar screen.
 CALENDAR_UI_USER: Final = "ha_calendar_ui"
+# Attribution when a hub entity (switch/select) changes without a Context user id.
+HA_UI_USER: Final = "ha_ui"
 SERVICE_ADD_DATE: Final = "add_family_date"
 SERVICE_UPDATE_DATE: Final = "update_family_date"
 SERVICE_DELETE_DATE: Final = "delete_family_date"
-PLATFORMS: Final = [Platform.CALENDAR]
+PLATFORMS: Final = [
+    Platform.CALENDAR,
+    Platform.SWITCH,
+    Platform.SELECT,
+    Platform.TIME,
+    Platform.SENSOR,
+]

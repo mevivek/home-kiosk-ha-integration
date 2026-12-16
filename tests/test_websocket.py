@@ -634,9 +634,9 @@ async def test_subscriptions_capped_per_connection(hass, env):
 
 async def test_unload_ends_subscriptions(hass, env):
     store = env.store
-    # The calendar entity listens to the store too: count only subscriptions on top of it.
+    # Platform and hub entities listen to the store too: count only subscriptions on top of them.
     base = len(store._listeners)
-    assert base == 1
+    assert base >= 1
     sub = {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 0, "epoch": store.epoch}
     await env.reader.send_json_auto_id(dict(sub))
     resp = await env.reader.receive_json(timeout=RECV_TIMEOUT)

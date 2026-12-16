@@ -203,6 +203,28 @@ class KioskStore:
         return tuple(self._devices.values())
 
     @property
+    def catalogue(self) -> tuple[dict[str, Any], ...]:
+        """Current festival and holiday catalogue items (shallow copies)."""
+        return tuple(dict(item) for item in self._catalogue)
+
+    @property
+    def diet_value(self) -> str:
+        """Current household diet value."""
+        return str(self._diet.get("value", DEFAULT_DIET))
+
+    def toggle_state(
+        self, scope: str, toggle_id: str | None = None, *, default: bool = True
+    ) -> bool:
+        """Read a toggle value (falling back to `default` when not yet set)."""
+        if scope == TOGGLE_SCOPE_ART_ALL:
+            entry = self._toggles.get(TOGGLE_SCOPE_ART_ALL)
+            return default if entry is None else bool(entry.get("on", default))
+        scoped = self._toggles.get(scope, {})
+        if toggle_id is None or toggle_id not in scoped:
+            return default
+        return bool(scoped[toggle_id].get("on", default))
+
+    @property
     def rejection_counts(self) -> MappingProxyType[str, int]:
         """How many edits were refused, per user id. Counts only, never content."""
         return MappingProxyType(dict(self._rejections))

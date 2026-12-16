@@ -1,0 +1,256 @@
+"""Tests for switches, selects, time and sensor entities and per-device HA devices."""
+
+from __future__ import annotations
+
+from datetime import datetime, time, timezone
+
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from homeassistant.const import Platform
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from custom_components.kitchen_kiosk import async_remove_config_entry_device
+from custom_components.kitchen_kiosk.const import (
+    DEFAULT_DIET,
+    DIET_OPTIONS,
+    DOMAIN,
+    OP_SET_TOGGLE,
+    TOGGLE_SCOPE_FESTIVAL,
+)
+from custom_components.kitchen_kiosk.store import KioskStore
+
+from .common import new_id
+
+UTC = timezone.utc
+
+
+@pytest.fixture
+async def setup(hass):
+    entry = MockConfigEntry(domain=DOMAIN, options={"writer_user_ids": []})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    store: KioskStore = hass.data[DOMAIN][entry.entry_id]
+    return entry, store
+
+
+def _catalogue_sample():
+    return [
+        {
+            "id": "diwali",
+            "kind": "festival",
+            "label_en": "Diwali",
+            "label_hi": "दिवाली",
+            "default_on": True,
+        },
+        {
+            "id": "republic_day",
+            "kind": "holiday",
+            "label_en": "Republic Day",
+            "label_hi": "गणतंत्र दिवस",
+            "default_on": False,
+        },
+    ]
+
+
+async def test_switches_created_from_catalogue_with_default_state(hass, setup):
+    _entry, store = setup
+    await store.async_publish_catalogue(_catalogue_sample())
+    await hass.async_block_till_done()
+
+    reg = er.async_get(hass)
+    diwali_show = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_show_festival_diwali")
+    rep_show = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_show_holiday_republic_day")
+    diwali_art = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_art_diwali")
+    rep_art = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_art_republic_day")
+    assert all((diwali_show, rep_show, diwali_art, rep_art))
+
+    assert hass.states.get(diwali_show).state == "on"
+    assert hass.states.get(rep_show).state == "off"
+    assert hass.states.get(diwali_art).state == "on"
+    assert hass.states.get(rep_art).state == "on"
+    assert hass.states.get("switch.kitchen_kiosk_festival_art").state == "on"
+
+
+async def test_switch_toggle_writes_store_and_pushes(hass, setup):
+    _entry, store = setup
+    await store.async_publish_catalogue(_catalogue_sample())
+    await hass.async_block_till_done()
+
+    reg = er.async_get(hass)
+    rep_show = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_show_holiday_republic_day")
+    diwali_art = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_art_diwali")
+
+    rev_before = store.revision
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": rep_show}, blocking=True
+    )
+    assert hass.states.get(rep_show).state == "on"
+    assert store.revision == rev_before + 1
+    assert store.snapshot()["toggles"]["holiday"]["republic_day"]["on"] is True
+
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": "switch.kitchen_kiosk_festival_art"}, blocking=True
+    )
+    assert hass.states.get("switch.kitchen_kiosk_festival_art").state == "off"
+    assert store.snapshot()["toggles"]["art_all"]["on"] is False
+
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": diwali_art}, blocking=True
+    )
+    assert hass.states.get(diwali_art).state == "off"
+    assert store.snapshot()["toggles"]["art"]["diwali"]["on"] is False
+
+
+async def test_catalogue_drop_removes_entities_keeps_toggle(hass, setup):
+    _entry, store = setup
+    await store.async_publish_catalogue(_catalogue_sample())
+    await store.async_apply(
+        [{"op": OP_SET_TOGGLE, "scope": TOGGLE_SCOPE_FESTIVAL, "id": "diwali", "on": False}],
+        "writer",
+    )
+    await hass.async_block_till_done()
+
+    reg = er.async_get(hass)
+    show_eid = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_show_festival_diwali")
+    art_eid = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_art_diwali")
+    assert show_eid is not None and art_eid is not None
+
+    # Dropping diwali from the catalogue removes its switches from the registry.
+    await store.async_publish_catalogue([_catalogue_sample()[1]])
+    await hass.async_block_till_done()
+
+    assert reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_show_festival_diwali") is None
+    assert reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_art_diwali") is None
+    assert hass.states.get(show_eid) is None
+    assert hass.states.get(art_eid) is None
+    # Toggle value stays saved in the store and returns when diwali is republished.
+    assert store.snapshot()["toggles"]["festival"]["diwali"]["on"] is False
+
+    await store.async_publish_catalogue(_catalogue_sample())
+    await hass.async_block_till_done()
+    restored = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "kitchen_kiosk_show_festival_diwali")
+    assert restored is not None
+    assert hass.states.get(restored).state == "off"
+
+
+async def test_diet_select_options_and_default_not_set(hass, setup):
+    _entry, store = setup
+    state = hass.states.get("select.kitchen_kiosk_diet")
+    assert state is not None
+    assert state.state == DEFAULT_DIET == "not_set"
+    assert list(state.attributes["options"]) == list(DIET_OPTIONS)
+
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.kitchen_kiosk_diet", "option": "vegetarian"},
+        blocking=True,
+    )
+    assert hass.states.get("select.kitchen_kiosk_diet").state == "vegetarian"
+    assert store.snapshot()["diet"]["value"] == "vegetarian"
+
+
+async def test_registered_kiosk_gets_device_and_entities(hass, setup, freezer):
+    entry, store = setup
+    freezer.move_to("2026-12-16T10:00:00+00:00")
+    kiosk_id = new_id()
+    await store.async_register(kiosk_id, "kiosk", "1.4.0", user_id="u1")
+    await hass.async_block_till_done()
+
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+    device = dev_reg.async_get_device_by_identifier((DOMAIN, kiosk_id), entry.entry_id)
+    assert device is not None
+    assert device.name == "Kitchen"
+    assert device.model == "Kiosk"
+    assert device.sw_version == "1.4.0"
+
+    interval_eid = ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, f"kitchen_kiosk_{kiosk_id}_photo_interval")
+    corner_eid = ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, f"kitchen_kiosk_{kiosk_id}_mic_corner")
+    start_eid = ent_reg.async_get_entity_id(Platform.TIME, DOMAIN, f"kitchen_kiosk_{kiosk_id}_night_start")
+    end_eid = ent_reg.async_get_entity_id(Platform.TIME, DOMAIN, f"kitchen_kiosk_{kiosk_id}_night_end")
+    voice_eid = ent_reg.async_get_entity_id(Platform.SWITCH, DOMAIN, f"kitchen_kiosk_{kiosk_id}_voice_enabled")
+    seen_eid = ent_reg.async_get_entity_id(Platform.SENSOR, DOMAIN, f"kitchen_kiosk_{kiosk_id}_last_seen")
+    assert all((interval_eid, corner_eid, start_eid, end_eid, voice_eid, seen_eid))
+
+    assert hass.states.get(interval_eid).state == "daily"
+    assert hass.states.get(corner_eid).state == "right"
+    assert hass.states.get(start_eid).state == "23:00:00"
+    assert hass.states.get(end_eid).state == "06:00:00"
+    assert hass.states.get(voice_eid).state == "off"
+    assert hass.states.get(seen_eid).state == "2026-12-16T10:00:00+00:00"
+
+    # Mutate each setting through HA services and verify store updates.
+    await hass.services.async_call("select", "select_option", {"entity_id": interval_eid, "option": "m10"}, blocking=True)
+    await hass.services.async_call("select", "select_option", {"entity_id": corner_eid, "option": "left"}, blocking=True)
+    await hass.services.async_call("time", "set_value", {"entity_id": start_eid, "time": time(22, 15)}, blocking=True)
+    await hass.services.async_call("time", "set_value", {"entity_id": end_eid, "time": time(6, 30)}, blocking=True)
+    await hass.services.async_call("switch", "turn_on", {"entity_id": voice_eid}, blocking=True)
+
+    saved = store.get_device(kiosk_id).settings
+    assert saved["photo_interval"] == "M10"
+    assert saved["mic_corner"] == "LEFT"
+    assert saved["night_start"] == "22:15"
+    assert saved["night_end"] == "06:30"
+    assert saved["voice_enabled"] is True
+
+    # Heartbeat does not notify listeners, yet the last-seen sensor reads directly from store.devices.
+    freezer.move_to("2026-12-16T10:45:00+00:00")
+    await store.async_register(kiosk_id, "kiosk", "1.4.0", user_id="u1")
+    sensor_entity = hass.data["sensor"].get_entity(seen_eid)
+    assert sensor_entity.native_value == datetime(2026, 12, 16, 10, 45, tzinfo=UTC)
+
+
+async def test_tv_gets_only_interval_and_last_seen(hass, setup):
+    entry, store = setup
+    tv_id = new_id()
+    await store.async_register(tv_id, "tv", "0.9.0", user_id="u1")
+    await hass.async_block_till_done()
+
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+    device = dev_reg.async_get_device_by_identifier((DOMAIN, tv_id), entry.entry_id)
+    assert device is not None
+    assert device.model == "TV"
+
+    device_entities = er.async_entries_for_device(ent_reg, device.id, include_disabled_entities=True)
+    assert {e.unique_id for e in device_entities} == {
+        f"kitchen_kiosk_{tv_id}_photo_interval",
+        f"kitchen_kiosk_{tv_id}_last_seen",
+    }
+    interval_eid = ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, f"kitchen_kiosk_{tv_id}_photo_interval")
+    assert hass.states.get(interval_eid).state == "h1"
+
+
+async def test_remove_config_entry_device_removes_store_device(hass, setup):
+    entry, store = setup
+    kiosk_id = new_id()
+    await store.async_register(kiosk_id, "kiosk", "1.0", user_id="u1")
+    await hass.async_block_till_done()
+
+    dev_reg = dr.async_get(hass)
+    hub_dev = dev_reg.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+    kiosk_dev = dev_reg.async_get_device_by_identifier((DOMAIN, kiosk_id), entry.entry_id)
+    assert hub_dev is not None and kiosk_dev is not None
+
+    # Hub device cannot be deleted directly while entry is loaded.
+    assert await async_remove_config_entry_device(hass, entry, hub_dev) is False
+    # Registered kiosk device is allowed and removes it from store.
+    assert await async_remove_config_entry_device(hass, entry, kiosk_dev) is True
+    assert store.get_device(kiosk_id) is None
+
+
+async def test_rename_updates_device_registry_name(hass, setup):
+    entry, store = setup
+    kiosk_id = new_id()
+    await store.async_register(kiosk_id, "kiosk", "1.0", user_id="u1")
+    await hass.async_block_till_done()
+
+    dev_reg = dr.async_get(hass)
+    assert dev_reg.async_get_device_by_identifier((DOMAIN, kiosk_id), entry.entry_id).name == "Kitchen"
+
+    await store.async_rename_device(kiosk_id, "Pantry Kiosk")
+    await hass.async_block_till_done()
+    assert dev_reg.async_get_device_by_identifier((DOMAIN, kiosk_id), entry.entry_id).name == "Pantry Kiosk"

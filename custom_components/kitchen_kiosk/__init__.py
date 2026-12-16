@@ -1,27 +1,65 @@
 """The Kitchen Kiosk integration.
 
-Loads the shared store into `hass.data[DOMAIN][entry_id]`, purges expired
-tombstones once a day and registers the kitchen_kiosk/* WebSocket commands.
-Platforms (calendar so far) and the family-date services are set up here.
+Loads the shared store into `hass.data[DOMAIN][entry_id]`, keeps the HA device
+registry in sync with registered kiosks and TVs, purges expired tombstones once
+a day and registers the kitchen_kiosk/* WebSocket commands, platforms and
+family-date services.
 """
 
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 
-from .const import DOMAIN, PLATFORMS
+from .const import DEVICE_KIND_KIOSK, DOMAIN, PLATFORMS
 from .services import async_register_services, async_unregister_services
-from .store import KioskStore
+from .store import KioskStore, KioskStoreError
 from .websocket import async_end_subscriptions, async_register_commands
 
 
+def _sync_device_registry(
+    hass: HomeAssistant, entry: ConfigEntry, store: KioskStore
+) -> None:
+    """Keep HA device entries in sync with registered kiosks/TVs (create, rename, remove)."""
+    dev_reg = dr.async_get(hass)
+    current = {device.device_id: device for device in store.devices}
+    for device in current.values():
+        reg_dev = dev_reg.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, device.device_id)},
+            name=device.name,
+            manufacturer="Kitchen Kiosk",
+            model="Kiosk" if device.kind == DEVICE_KIND_KIOSK else "TV",
+            sw_version=device.app_version,
+        )
+        if reg_dev.name != device.name or reg_dev.sw_version != device.app_version:
+            dev_reg.async_update_device(
+                reg_dev.id, name=device.name, sw_version=device.app_version
+            )
+
+    hub_identifier = (DOMAIN, entry.entry_id)
+    for reg_dev in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
+        if hub_identifier in reg_dev.identifiers:
+            continue
+        device_ids = [ident[1] for ident in reg_dev.identifiers if ident[0] == DOMAIN]
+        if device_ids and all(did not in current for did in device_ids):
+            dev_reg.async_remove_device(reg_dev.id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Load the store and start the daily tombstone purge."""
+    """Load the store, sync devices and set up platforms, WebSocket commands and services."""
     store = KioskStore(hass)
     await store.async_load()
     store.async_start_daily_purge()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = store
+    _sync_device_registry(hass, entry, store)
+
+    @callback
+    def on_store_change() -> None:
+        _sync_device_registry(hass, entry, store)
+
+    entry.async_on_unload(store.async_add_listener(on_store_change))
     async_register_commands(hass)
     async_register_services(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -41,4 +79,22 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not domain_data:
         hass.data.pop(DOMAIN, None)
         async_unregister_services(hass)
+    return True
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.DeviceEntry
+) -> bool:
+    """Allow deleting a registered kiosk or TV from HA (and remove it from the store)."""
+    if (DOMAIN, config_entry.entry_id) in device_entry.identifiers:
+        return False
+    store: KioskStore | None = hass.data.get(DOMAIN, {}).get(config_entry.entry_id)
+    if store is None:
+        return True
+    for domain, device_id in device_entry.identifiers:
+        if domain == DOMAIN:
+            try:
+                await store.async_remove_device(device_id)
+            except KioskStoreError:
+                pass
     return True
