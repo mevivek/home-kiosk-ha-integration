@@ -9,7 +9,6 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
-from custom_components.kitchen_kiosk import async_setup_entry, async_unload_entry
 from custom_components.kitchen_kiosk.const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
 from custom_components.kitchen_kiosk.store import KioskStore
 
@@ -41,13 +40,12 @@ async def test_setup_loads_store_and_purges_daily(hass, hass_storage, freezer):
         },
     }
 
-    # The config flow arrives in a later change, so call the entry hooks directly.
-    entry = MockConfigEntry(domain=DOMAIN)
+    entry = MockConfigEntry(domain=DOMAIN, options={"writer_user_ids": []})
     entry.add_to_hass(hass)
-    assert await async_setup_entry(hass, entry)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    store = hass.data[DOMAIN]
+    store = hass.data[DOMAIN][entry.entry_id]
     assert isinstance(store, KioskStore)
     assert store.revision == 7
     assert store.snapshot()["diet"]["value"] == "jain"
@@ -60,5 +58,5 @@ async def test_setup_loads_store_and_purges_daily(hass, hass_storage, freezer):
     await hass.async_block_till_done()
     assert {d.id for d in store.family_dates} == {live}
 
-    assert await async_unload_entry(hass, entry)
+    assert await hass.config_entries.async_unload(entry.entry_id)
     assert DOMAIN not in hass.data
