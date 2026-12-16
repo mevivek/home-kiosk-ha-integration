@@ -54,6 +54,7 @@ _UPDATE_SCHEMA = vol.Schema(
         vol.Optional("month"): object,
         vol.Optional("day"): object,
         vol.Optional("year"): object,
+        vol.Optional("clear_year"): object,
     }
 )
 _DELETE_SCHEMA = vol.Schema({vol.Required("id"): object})
@@ -120,13 +121,18 @@ def async_register_services(hass: HomeAssistant) -> None:
         entry, store = _loaded(hass)
         user_id = await _caller(hass, entry, call)
         item = _existing(store, call.data["id"])
+        clear_year = call.data.get("clear_year", False)
+        if clear_year not in (True, False) or (clear_year and call.data.get("year") is not None):
+            raise HomeAssistantError(_INVALID)
         merged = {
             "id": item.id,
             "name": call.data.get("name", item.name),
             "kind": call.data.get("kind", item.kind),
             "month": _num(call.data.get("month", item.month)),
             "day": _num(call.data.get("day", item.day)),
-            "year": _num(call.data["year"]) if "year" in call.data else item.year,
+            "year": None
+            if clear_year
+            else (_num(call.data["year"]) if "year" in call.data else item.year),
         }
         await _apply(store, {"op": "upsert_date", "date": merged}, user_id)
 

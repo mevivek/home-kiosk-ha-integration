@@ -90,14 +90,38 @@ async def test_events_are_all_day_yearly_in_range(hass, setup):
     assert bday not in {e.uid for e in events}
 
 
-async def test_event_property_is_next_occurrence(hass, setup):
+async def test_event_property_is_next_occurrence(hass, setup, freezer):
     _entry, store, entity = setup
     assert entity.event is None
-    await store.async_apply([{"op": "upsert_date", "date": date_item(name="Asha", month=1, day=1, year=None)}], "u")
-    entity.async_schedule_update_ha_state()
+    freezer.move_to("2027-03-10 12:00:00+00:00")
+    await store.async_apply(
+        [
+            {"op": "upsert_date", "date": date_item(id=new_id(), name="Past", month=1, day=5, year=None)},
+            {"op": "upsert_date", "date": date_item(id=new_id(), name="Later", month=9, day=9, year=None)},
+        ],
+        "u",
+    )
+    # A past date rolls to next year; the earliest of several wins.
     nxt = entity.event
-    assert nxt is not None and nxt.summary == "Asha"
-    assert nxt.start.month == 1 and nxt.start.day == 1
+    assert (nxt.summary, nxt.start) == ("Later", date(2027, 9, 9))
+    await store.async_apply([{"op": "delete_date", "id": [d.id for d in _live(store) if d.name == "Later"][0]}], "u")
+    nxt = entity.event
+    assert (nxt.summary, nxt.start) == ("Past", date(2028, 1, 5))
+    # Today counts.
+    await store.async_apply([{"op": "upsert_date", "date": date_item(id=new_id(), name="Today", month=3, day=10, year=None)}], "u")
+    assert (entity.event.summary, entity.event.start) == ("Today", date(2027, 3, 10))
+    # Tomorrow is later than today.
+    freezer.move_to("2027-03-11 12:00:00+00:00")
+    assert entity.event.start == date(2028, 1, 5)
+
+
+async def test_event_property_feb_29_fallback(hass, setup, freezer):
+    _entry, store, entity = setup
+    await store.async_apply([{"op": "upsert_date", "date": date_item(name="Leap", month=2, day=29, year=2000)}], "u")
+    freezer.move_to("2027-02-20 12:00:00+00:00")
+    assert entity.event.start == date(2027, 2, 28)
+    freezer.move_to("2027-03-01 12:00:00+00:00")
+    assert entity.event.start == date(2028, 2, 29)
 
 
 async def test_calendar_create_requires_all_day(hass, setup):
@@ -207,3 +231,54 @@ async def test_ui_edits_do_not_read_entity_context(hass, setup):
     await entity.async_create_event(dtstart=date(2027, 4, 12), dtend=date(2027, 4, 13), summary="Asha")
     assert len(_live(store)) == 1
     assert store.rejection_counts == {}
+
+
+async def test_update_feb_29_shown_on_feb_28_stays_feb_29(hass, setup):
+    _entry, store, entity = setup
+    did = new_id()
+    await store.async_apply([{"op": "upsert_date", "date": date_item(id=did, name="Leap", kind="birthday", month=2, day=29, year=2000)}], "u")
+    # The UI shows it on 28 Feb 2027; only the summary is edited.
+    await entity.async_update_event(
+        did, {"dtstart": date(2027, 2, 28), "dtend": date(2027, 3, 1), "summary": "Leap K", "description": "Birthday"}
+    )
+    (d,) = _live(store)
+    assert (d.name, d.month, d.day, d.year) == ("Leap K", 2, 29, 2000)
+    # Really moving it to 28 Feb is still possible from a leap-year display (29 Feb) to another day.
+    await entity.async_update_event(
+        did, {"dtstart": date(2028, 3, 1), "dtend": date(2028, 3, 2), "summary": "Leap K", "description": "Birthday"}
+    )
+    (d,) = _live(store)
+    assert (d.month, d.day, d.year) == (3, 1, 2000)
+
+
+async def test_update_from_later_year_keeps_birth_year_and_unchanged_day(hass, setup):
+    _entry, store, entity = setup
+    did = new_id()
+    await store.async_apply([{"op": "upsert_date", "date": date_item(id=did, name="Asha", kind="birthday", month=4, day=12, year=1990)}], "u")
+    # Edit the 2031 occurrence's summary only.
+    await entity.async_update_event(
+        did, {"dtstart": date(2031, 4, 12), "dtend": date(2031, 4, 13), "summary": "Asha K", "description": "Birthday"},
+        recurrence_id="2031-04-12",
+    )
+    (d,) = _live(store)
+    assert (d.name, d.month, d.day, d.year) == ("Asha K", 4, 12, 1990)
+    # Move the date from the 2031 occurrence: month/day change, the birth year does not.
+    await entity.async_update_event(
+        did, {"dtstart": date(2031, 5, 2), "dtend": date(2031, 5, 3), "summary": "Asha K", "description": "Birthday"}
+    )
+    (d,) = _live(store)
+    assert (d.month, d.day, d.year) == (5, 2, 1990)
+
+
+async def test_update_without_description_keeps_kind(hass, setup):
+    _entry, store, entity = setup
+    did = new_id()
+    await store.async_apply([{"op": "upsert_date", "date": date_item(id=did, kind="anniversary", month=4, day=12)}], "u")
+    await entity.async_update_event(did, {"dtstart": date(2027, 4, 12), "dtend": date(2027, 4, 13), "summary": "Renamed"})
+    (d,) = _live(store)
+    assert (d.name, d.kind) == ("Renamed", "anniversary")
+    # An explicit description still sets the kind.
+    await entity.async_update_event(
+        did, {"dtstart": date(2027, 4, 12), "dtend": date(2027, 4, 13), "summary": "Renamed", "description": "Birthday"}
+    )
+    assert _live(store)[0].kind == "birthday"

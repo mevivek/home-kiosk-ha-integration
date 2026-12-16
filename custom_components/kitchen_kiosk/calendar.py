@@ -75,20 +75,20 @@ def _event(item: FamilyDate, day: date) -> CalendarEvent:
     )
 
 
-def _fields_from_event(event: dict[str, Any]) -> tuple[str, str, int, int]:
-    """name, kind, month, day from a calendar event; refuse what a family date cannot be."""
+def _fields_from_event(event: dict[str, Any]) -> tuple[str, str | None, date]:
+    """name, kind and start day from a calendar event; refuse what a family date cannot be.
+
+    The kind is None when the event carries no description at all.
+    """
     start = event.get("dtstart")
     if not isinstance(start, date) or isinstance(start, datetime):
         raise HomeAssistantError("Family dates must be all-day events.")
     rrule = event.get("rrule")
     if rrule is not None and str(rrule).strip().upper().removeprefix("RRULE:") != _YEARLY:
         raise HomeAssistantError("Family dates repeat yearly only.")
-    return (
-        event.get("summary") or "",
-        kind_from_description(event.get("description")),
-        start.month,
-        start.day,
-    )
+    description = event.get("description")
+    kind = None if description is None else kind_from_description(description)
+    return event.get("summary") or "", kind, start
 
 
 async def async_setup_entry(
@@ -126,9 +126,10 @@ class FamilyDatesCalendar(KioskHubEntity, CalendarEntity):
         for item in self._store.family_dates:
             if item.deleted:
                 continue
-            for year in (today.year, today.year + 1):
+            first_year = max(today.year, item.year or 0)
+            for year in (first_year, first_year + 1):
                 day = _occurrence(item, year)
-                if day >= today and (item.year is None or year >= item.year):
+                if day >= today:
                     if best is None or day < best[0]:
                         best = (day, item)
                     break
@@ -171,16 +172,16 @@ class FamilyDatesCalendar(KioskHubEntity, CalendarEntity):
 
     async def async_create_event(self, **kwargs: Any) -> None:
         """Create a family date from an all-day yearly event."""
-        name, kind, month, day = _fields_from_event(kwargs)
+        name, kind, start = _fields_from_event(kwargs)
         await self._apply(
             {
                 "op": "upsert_date",
                 "date": {
                     "id": str(uuid.uuid4()),
                     "name": name,
-                    "kind": kind,
-                    "month": month,
-                    "day": day,
+                    "kind": kind or "other",
+                    "month": start.month,
+                    "day": start.day,
                     "year": None,
                 },
             }
@@ -195,14 +196,21 @@ class FamilyDatesCalendar(KioskHubEntity, CalendarEntity):
     ) -> None:
         """Update the whole date. `recurrence_id` and `recurrence_range` are ignored."""
         existing = self._live(uid)
-        name, kind, month, day = _fields_from_event(event)
+        name, kind, start = _fields_from_event(event)
+        # The UI sends the day of the occurrence it showed (any year, and 28 Feb
+        # for a 29 Feb date in a non-leap year). Only a day that differs from
+        # that occurrence is a real move; the stored year is never replaced.
+        if start == _occurrence(existing, start.year):
+            month, day = existing.month, existing.day
+        else:
+            month, day = start.month, start.day
         await self._apply(
             {
                 "op": "upsert_date",
                 "date": {
                     "id": existing.id,
                     "name": name,
-                    "kind": kind,
+                    "kind": kind or existing.kind,
                     "month": month,
                     "day": day,
                     "year": existing.year,

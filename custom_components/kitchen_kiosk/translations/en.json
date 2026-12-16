@@ -75,7 +75,7 @@
     },
     "update_family_date": {
       "name": "Update family date",
-      "description": "Changes a family date. Fields you leave out stay as they are. Send year as empty to clear it.",
+      "description": "Changes a family date. Fields you leave out stay as they are. Turn on clear year to remove the year.",
       "fields": {
         "id": {
           "name": "ID",
@@ -100,6 +100,10 @@
         "year": {
           "name": "Year",
           "description": "The year it began, 1900 to 2100."
+        },
+        "clear_year": {
+          "name": "Clear year",
+          "description": "Turn on to remove the year. Do not combine with a year."
         }
       }
     },

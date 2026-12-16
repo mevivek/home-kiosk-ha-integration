@@ -43,6 +43,7 @@ In Home Assistant's Calendar screen you can create, edit and delete dates:
 
 - Events must be all-day, with no repeat or "every year". Any other repeat is refused.
 - A new event's description decides its kind: starting with "birthday" or "anniversary" (any case, or जन्मदिन / सालगिरह) sets it, anything else is "other". The year of birth is left empty.
+- Editing a date keeps its year of birth and kind (unless you change the description), and keeps its day unless you move it; a 29 February date shown on 28 February stays on 29 February.
 - Editing or deleting always changes the whole date. The "this event" and "this and future" choices make no difference.
 
 Services (all return a clear error and change nothing when refused):
@@ -50,7 +51,7 @@ Services (all return a clear error and change nothing when refused):
 | Service | Fields |
 |---|---|
 | `kitchen_kiosk.add_family_date` | `name`, `kind` (`birthday`/`anniversary`/`other`), `month`, `day`, optional `year`. Returns `{id}` |
-| `kitchen_kiosk.update_family_date` | `id`, and any of the fields above; omitted fields stay, `year` empty clears it |
+| `kitchen_kiosk.update_family_date` | `id`, and any of the fields above; omitted fields stay; `clear_year: true` removes the year (do not combine with it and `year`) |
 | `kitchen_kiosk.delete_family_date` | `id` |
 
 ### Who may edit (read this)

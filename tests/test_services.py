@@ -115,3 +115,51 @@ async def test_calendar_ui_open_to_any_user_services_are_not(hass, env, hass_ws_
     with pytest.raises(HomeAssistantError):
         await _call(hass, "add_family_date", {"name": "Ravi", "kind": "other", "month": 1, "day": 1}, env.reader)
     assert [d.name for d in _live(env.store)] == ["Asha"]
+
+
+async def test_clear_year_flag(hass, env):
+    did = new_id()
+    await env.store.async_apply([{"op": "upsert_date", "date": date_item(id=did, year=1990)}], "u")
+    await _call(hass, "update_family_date", {"id": did, "name": "Asha K"}, env.admin)
+    assert _live(env.store)[0].year == 1990
+    await _call(hass, "update_family_date", {"id": did, "clear_year": False}, env.admin)
+    assert _live(env.store)[0].year == 1990
+    await _call(hass, "update_family_date", {"id": did, "clear_year": True}, env.admin)
+    assert _live(env.store)[0].year is None
+    # Asking to clear and set the year together is refused, nothing changes.
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, "update_family_date", {"id": did, "clear_year": True, "year": 1991}, env.admin)
+    assert _live(env.store)[0].year is None
+
+
+@pytest.mark.parametrize("who", ["writer", "automation"])
+async def test_writer_and_automation_may_update_and_delete(hass, env, who):
+    user = env.writer if who == "writer" else None
+    did = new_id()
+    await env.store.async_apply([{"op": "upsert_date", "date": date_item(id=did, name="Asha")}], "u")
+    await _call(hass, "update_family_date", {"id": did, "name": "Asha K"}, user)
+    assert [d.name for d in _live(env.store)] == ["Asha K"]
+    await _call(hass, "delete_family_date", {"id": did}, user)
+    assert not _live(env.store)
+
+
+async def test_non_writer_may_update_and_delete_through_calendar_ui(hass, env, hass_ws_client):
+    refresh = await hass.auth.async_create_refresh_token(env.reader, CLIENT_ID)
+    client = await hass_ws_client(hass, hass.auth.async_create_access_token(refresh))
+    did = new_id()
+    await env.store.async_apply([{"op": "upsert_date", "date": date_item(id=did, name="Asha", month=4, day=12)}], "u")
+    await client.send_json_auto_id(
+        {
+            "type": "calendar/event/update",
+            "entity_id": ENTITY_ID,
+            "uid": did,
+            "event": {"dtstart": "2027-04-12", "dtend": "2027-04-13", "summary": "Asha K"},
+        }
+    )
+    resp = await client.receive_json(timeout=10)
+    assert resp["success"] is True, resp
+    assert [d.name for d in _live(env.store)] == ["Asha K"]
+    await client.send_json_auto_id({"type": "calendar/event/delete", "entity_id": ENTITY_ID, "uid": did})
+    resp = await client.receive_json(timeout=10)
+    assert resp["success"] is True, resp
+    assert not _live(env.store)

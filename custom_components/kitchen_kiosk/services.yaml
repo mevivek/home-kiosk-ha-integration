@@ -74,6 +74,11 @@ update_family_date:
           min: 1900
           max: 2100
           mode: box
+    clear_year:
+      required: false
+      default: false
+      selector:
+        boolean:
 delete_family_date:
   fields:
     id:
