@@ -1,0 +1,418 @@
+"""The kitchen_kiosk/* WebSocket API used by kiosks, TVs and the sidebar panel.
+
+This is the security boundary for the shared household data:
+
+- Any signed-in user may read (`snapshot`, `subscribe`) and register a device.
+- A device id is bound to the first user that registers it. Only that user
+  may register it again or change its settings; admins may change any
+  device's settings.
+- Shared data (`apply`, `publish_catalogue`) is written only by users in the
+  entry's `writer_user_ids` option, read live on every call, and by admins.
+- `rename_device`, `remove_device`, `set_writers` and `sync_status` are admin only.
+
+Errors use fixed codes and fixed messages; nothing a client sent is ever
+echoed into an error or a log line. For that reason the command schema given
+to Home Assistant only matches `type`: Home Assistant's own schema errors
+quote the offending value back (and log it), so every other field is checked
+here, and any bad field or type is `invalid_format`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from functools import wraps
+import logging
+from typing import Any
+
+import probatio
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+
+from .const import (
+    API_VERSION,
+    APP_VERSION_MAX,
+    CONF_WRITER_USER_IDS,
+    DEVICE_NAME_MAX,
+    DOMAIN,
+    EPOCH_MAX,
+    ERR_API_VERSION_MISMATCH,
+    ERR_INVALID_FORMAT,
+    ERR_LIMIT_EXCEEDED,
+    ERR_NOT_FOUND,
+    ERR_UNAUTHORIZED,
+    MAX_CATALOGUE,
+    MAX_EDITS_PER_APPLY,
+    MAX_SETTINGS_KEYS,
+    MAX_WRITERS,
+)
+from .models import validate_uuid4
+from .store import KioskStore, KioskStoreError
+
+_LOGGER = logging.getLogger(__name__)
+
+_MESSAGES = {
+    ERR_API_VERSION_MISMATCH: f"Unsupported API version; this server speaks {API_VERSION}.",
+    ERR_UNAUTHORIZED: "Unauthorized.",
+    ERR_INVALID_FORMAT: "Invalid format.",
+    ERR_NOT_FOUND: "Not found.",
+    ERR_LIMIT_EXCEEDED: "Limit exceeded.",
+}
+
+# KioskStoreError codes to API error codes.
+_STORE_ERRORS = {
+    "unauthorized": ERR_UNAUTHORIZED,
+    "device_kind_mismatch": ERR_INVALID_FORMAT,
+    "too_many_devices": ERR_LIMIT_EXCEEDED,
+    "unknown_device": ERR_NOT_FOUND,
+}
+
+# A uuid4 string is 36 characters; a user id is 32 hex characters.
+_ID_MAX = 64
+_KIND_MAX = 16
+
+
+class _Refused(Exception):
+    """End a command with one of the fixed error codes."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+# ---------------------------------------------------------------------- field checks
+# Each raises vol.Invalid (-> invalid_format) or _Refused(limit_exceeded). None
+# of them walks into a list or dict, so an oversize payload costs nothing here.
+
+
+def _int_min(minimum: int) -> Callable[[Any], int]:
+    def check(value: Any) -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise vol.Invalid("int")
+        return value
+
+    return check
+
+
+def _str_max(max_len: int) -> Callable[[Any], str]:
+    def check(value: Any) -> str:
+        if not isinstance(value, str) or len(value) > max_len:
+            raise vol.Invalid("str")
+        return value
+
+    return check
+
+
+def _optional_str_max(max_len: int) -> Callable[[Any], str | None]:
+    inner = _str_max(max_len)
+
+    def check(value: Any) -> str | None:
+        return None if value is None else inner(value)
+
+    return check
+
+
+def _list_max(max_len: int) -> Callable[[Any], list]:
+    def check(value: Any) -> list:
+        if not isinstance(value, list):
+            raise vol.Invalid("list")
+        if len(value) > max_len:
+            raise _Refused(ERR_LIMIT_EXCEEDED)
+        return value
+
+    return check
+
+
+def _dict_max(max_len: int) -> Callable[[Any], dict]:
+    def check(value: Any) -> dict:
+        if not isinstance(value, dict) or len(value) > max_len:
+            raise vol.Invalid("dict")
+        return value
+
+    return check
+
+
+def _check_api_version(msg: dict[str, Any], required: bool) -> None:
+    if "api_version" not in msg:
+        if required:
+            raise _Refused(ERR_INVALID_FORMAT)
+        return
+    value = msg["api_version"]
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _Refused(ERR_INVALID_FORMAT)
+    if value != API_VERSION:
+        raise _Refused(ERR_API_VERSION_MISMATCH)
+
+
+def _loaded(hass: HomeAssistant) -> tuple[ConfigEntry, KioskStore]:
+    stores = hass.data.get(DOMAIN, {})
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if (store := stores.get(entry.entry_id)) is not None:
+            return entry, store
+    raise _Refused(ERR_NOT_FOUND)
+
+
+def _is_writer(connection: websocket_api.ActiveConnection, entry: ConfigEntry) -> bool:
+    user = connection.user
+    if user is None:
+        return False
+    if user.is_admin:
+        return True
+    # Read live: there is no options update listener.
+    writers = entry.options.get(CONF_WRITER_USER_IDS) or []
+    return isinstance(writers, list) and user.id in writers
+
+
+type _Handler = Callable[
+    [HomeAssistant, websocket_api.ActiveConnection, int, dict[str, Any], ConfigEntry, KioskStore],
+    Awaitable[None],
+]
+
+
+def _command(
+    command: str,
+    fields: dict[Any, Any],
+    *,
+    admin: bool = False,
+    writer: bool = False,
+    api_version_required: bool = True,
+) -> Callable[[_Handler], websocket_api.const.WebSocketCommandHandler]:
+    """Register a command whose fields are checked here, not by Home Assistant.
+
+    Order: admin (by Home Assistant), API version, store loaded, writer,
+    then the fields. A caller without the right gets `unauthorized` before
+    any field is looked at.
+    """
+    schema = vol.Schema({vol.Optional("api_version"): object, **fields})
+    outer = probatio.All(
+        probatio.Schema({probatio.Required("type"): command}, extra=probatio.ALLOW_EXTRA)
+    )
+
+    def decorate(func: _Handler) -> websocket_api.const.WebSocketCommandHandler:
+        @wraps(func)
+        async def handler(
+            hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+        ) -> None:
+            msg_id = msg["id"]
+            try:
+                _check_api_version(msg, api_version_required)
+                entry, store = _loaded(hass)
+                if writer and not _is_writer(connection, entry):
+                    raise _Refused(ERR_UNAUTHORIZED)
+                body = {k: v for k, v in msg.items() if k not in ("id", "type")}
+                try:
+                    data = schema(body)
+                except vol.Invalid:
+                    raise _Refused(ERR_INVALID_FORMAT) from None
+                await func(hass, connection, msg_id, data, entry, store)
+            except _Refused as err:
+                _LOGGER.debug("Refused %s: %s", command, err.code)
+                connection.send_error(msg_id, err.code, _MESSAGES[err.code])
+            except vol.Invalid:
+                # From the store's validation; its message is a short code, never sent.
+                _LOGGER.debug("Refused %s: %s", command, ERR_INVALID_FORMAT)
+                connection.send_error(msg_id, ERR_INVALID_FORMAT, _MESSAGES[ERR_INVALID_FORMAT])
+            except KioskStoreError as err:
+                code = _STORE_ERRORS.get(err.code, ERR_INVALID_FORMAT)
+                _LOGGER.debug("Refused %s: %s", command, code)
+                connection.send_error(msg_id, code, _MESSAGES[code])
+
+        wrapped = websocket_api.async_response(handler)
+        if admin:
+            wrapped = websocket_api.require_admin(wrapped)
+        return websocket_api.websocket_command(outer)(wrapped)
+
+    return decorate
+
+
+# ---------------------------------------------------------------------- devices
+
+
+@_command(
+    "kitchen_kiosk/register",
+    {
+        vol.Required("device_id"): _str_max(_ID_MAX),
+        vol.Required("kind"): _str_max(_KIND_MAX),
+        vol.Optional("app_version", default=None): _optional_str_max(APP_VERSION_MAX),
+    },
+)
+async def ws_register(hass, connection, msg_id, data, entry, store) -> None:
+    """Register a kiosk or TV (or heartbeat). The id is bound to the first user."""
+    device = await store.async_register(
+        data["device_id"], data["kind"], data["app_version"], user_id=connection.user.id
+    )
+    connection.send_result(
+        msg_id,
+        {
+            "api_version": API_VERSION,
+            "device_id": device.device_id,
+            "name": device.name,
+            "settings": dict(device.settings),
+        },
+    )
+
+
+@_command(
+    "kitchen_kiosk/device_settings",
+    {
+        vol.Required("device_id"): _str_max(_ID_MAX),
+        vol.Required("settings"): _dict_max(MAX_SETTINGS_KEYS),
+    },
+)
+async def ws_device_settings(hass, connection, msg_id, data, entry, store) -> None:
+    """Change a device's own settings: its bound user, or an admin."""
+    device_id = validate_uuid4(data["device_id"])
+    device = store.get_device(device_id)
+    if device is None:
+        raise _Refused(ERR_NOT_FOUND)
+    user = connection.user
+    if not user.is_admin and (device.owner_user_id is None or device.owner_user_id != user.id):
+        raise _Refused(ERR_UNAUTHORIZED)
+    revision = await store.async_set_device_settings(device_id, data["settings"])
+    connection.send_result(msg_id, {"revision": revision})
+
+
+# ---------------------------------------------------------------------- reading
+
+
+@_command("kitchen_kiosk/snapshot", {})
+async def ws_snapshot(hass, connection, msg_id, data, entry, store) -> None:
+    """Everything a client needs, tombstones included. Rejection counts are not here."""
+    connection.send_result(msg_id, store.snapshot())
+
+
+@_command(
+    "kitchen_kiosk/subscribe",
+    {
+        vol.Required("after_revision"): _int_min(0),
+        vol.Optional("epoch", default=None): _optional_str_max(EPOCH_MAX),
+    },
+)
+async def ws_subscribe(hass, connection, msg_id, data, entry, store) -> None:
+    """One replay event, then one event per new revision, until unsubscribed or closed."""
+    replay = store.changes_since(data["after_revision"], data["epoch"])
+    sent = store.revision
+
+    @callback
+    def on_change() -> None:
+        nonlocal sent
+        changes = store.changes_since(sent, store.epoch)
+        sent = store.revision
+        event = {"resync": True} if changes is None else {"revision": sent, "changes": changes}
+        connection.send_message(websocket_api.event_message(msg_id, event))
+
+    # Home Assistant calls this on unsubscribe_events and on connection close.
+    connection.subscriptions[msg_id] = store.async_add_listener(on_change)
+    connection.send_result(msg_id)
+    first = {"resync": True} if replay is None else {"revision": sent, "changes": replay}
+    connection.send_message(websocket_api.event_message(msg_id, first))
+
+
+# ---------------------------------------------------------------------- shared writes
+
+
+@_command(
+    "kitchen_kiosk/apply",
+    {vol.Required("edits"): _list_max(MAX_EDITS_PER_APPLY)},
+    writer=True,
+)
+async def ws_apply(hass, connection, msg_id, data, entry, store) -> None:
+    """Apply shared edits (writers and admins). Bad edits come back in `rejected`."""
+    result = await store.async_apply(data["edits"], connection.user.id)
+    connection.send_result(msg_id, {"revision": result.revision, "rejected": result.rejected})
+
+
+@_command(
+    "kitchen_kiosk/publish_catalogue",
+    {vol.Required("items"): _list_max(MAX_CATALOGUE)},
+    writer=True,
+)
+async def ws_publish_catalogue(hass, connection, msg_id, data, entry, store) -> None:
+    """Replace the festival and holiday catalogue (writers and admins)."""
+    revision = await store.async_publish_catalogue(data["items"])
+    connection.send_result(msg_id, {"revision": revision})
+
+
+# ---------------------------------------------------------------------- admin only
+
+
+@_command(
+    "kitchen_kiosk/rename_device",
+    {
+        vol.Required("device_id"): _str_max(_ID_MAX),
+        vol.Required("name"): _str_max(DEVICE_NAME_MAX),
+    },
+    admin=True,
+    api_version_required=False,
+)
+async def ws_rename_device(hass, connection, msg_id, data, entry, store) -> None:
+    """Rename a device (admin)."""
+    device_id = validate_uuid4(data["device_id"])
+    revision = await store.async_rename_device(device_id, data["name"])
+    connection.send_result(msg_id, {"revision": revision})
+
+
+@_command(
+    "kitchen_kiosk/remove_device",
+    {vol.Required("device_id"): _str_max(_ID_MAX)},
+    admin=True,
+    api_version_required=False,
+)
+async def ws_remove_device(hass, connection, msg_id, data, entry, store) -> None:
+    """Forget a device and its binding (admin)."""
+    device_id = validate_uuid4(data["device_id"])
+    revision = await store.async_remove_device(device_id)
+    connection.send_result(msg_id, {"revision": revision})
+
+
+@_command(
+    "kitchen_kiosk/set_writers",
+    {vol.Required("user_ids"): _list_max(MAX_WRITERS)},
+    admin=True,
+    api_version_required=False,
+)
+async def ws_set_writers(hass, connection, msg_id, data, entry, store) -> None:
+    """Choose who may write shared data (admin). Every id must be an active, real user."""
+    user_ids: list[str] = []
+    for user_id in data["user_ids"]:
+        _str_max(_ID_MAX)(user_id)
+        if user_id not in user_ids:
+            user_ids.append(user_id)
+    for user_id in user_ids:
+        user = await hass.auth.async_get_user(user_id)
+        if user is None or not user.is_active or user.system_generated:
+            raise _Refused(ERR_NOT_FOUND)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_WRITER_USER_IDS: user_ids}
+    )
+    _LOGGER.debug("Writers set: %d users", len(user_ids))
+    connection.send_result(msg_id, {"user_ids": user_ids})
+
+
+@_command("kitchen_kiosk/sync_status", {}, admin=True, api_version_required=False)
+async def ws_sync_status(hass, connection, msg_id, data, entry, store) -> None:
+    """Refused-edit counts per user id (admin). Counts only, never content."""
+    connection.send_result(msg_id, {"rejections": dict(store.rejection_counts)})
+
+
+_COMMANDS = (
+    ws_register,
+    ws_device_settings,
+    ws_snapshot,
+    ws_subscribe,
+    ws_apply,
+    ws_publish_catalogue,
+    ws_rename_device,
+    ws_remove_device,
+    ws_set_writers,
+    ws_sync_status,
+)
+
+
+@callback
+def async_register_commands(hass: HomeAssistant) -> None:
+    """Register every kitchen_kiosk/* command. Safe to call again on reload."""
+    for command in _COMMANDS:
+        websocket_api.async_register_command(hass, command)

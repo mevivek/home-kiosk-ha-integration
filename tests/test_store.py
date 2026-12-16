@@ -690,3 +690,58 @@ async def test_unload_flushes_pending_save(hass, hass_storage):
     reloaded = await _store(hass)
     assert reloaded.snapshot()["diet"]["value"] == "jain"
     assert reloaded.revision == 1
+
+
+async def test_register_binds_device_to_first_user(hass, hass_storage, freezer):
+    freezer.move_to("2026-12-16T08:00:00+00:00")
+    store = await _store(hass)
+    kiosk_id = new_id()
+    device = await store.async_register(kiosk_id, "kiosk", "1.0", user_id=WRITER)
+    assert device.owner_user_id == WRITER
+    assert store.get_device(kiosk_id) == device
+    assert store.get_device(new_id()) is None
+
+    # Another user is refused, and nothing changes.
+    revision = store.revision
+    with pytest.raises(KioskStoreError) as err:
+        await store.async_register(kiosk_id, "kiosk", "2.0", user_id=OTHER)
+    assert err.value.code == "unauthorized"
+    assert store.revision == revision
+    assert store.get_device(kiosk_id).app_version == "1.0"
+
+    # The binding survives a reload.
+    await _flush_save(hass, freezer)
+    assert hass_storage[const.STORAGE_KEY]["data"]["devices"][0]["owner_user_id"] == WRITER
+    reloaded = await _store(hass)
+    assert reloaded.get_device(kiosk_id).owner_user_id == WRITER
+
+
+async def test_unbound_saved_device_is_claimed_once(hass, hass_storage):
+    # A device saved before bindings existed has no owner; the first user to register it claims it.
+    kiosk_id = new_id()
+    hass_storage[const.STORAGE_KEY] = {
+        "version": const.STORAGE_VERSION,
+        "minor_version": 1,
+        "key": const.STORAGE_KEY,
+        "data": {
+            "revision": 3,
+            "devices": [
+                {
+                    "device_id": kiosk_id,
+                    "kind": "kiosk",
+                    "name": "Kitchen",
+                    "settings": dict(const.KIOSK_DEFAULTS),
+                    "last_seen": None,
+                    "app_version": "1.0",
+                }
+            ],
+        },
+    }
+    store = await _store(hass)
+    assert store.get_device(kiosk_id).owner_user_id is None
+    device = await store.async_register(kiosk_id, "kiosk", "1.0", user_id=OTHER)
+    assert device.owner_user_id == OTHER
+    # Claiming is a change subscribers see.
+    assert store.revision == 4
+    with pytest.raises(KioskStoreError):
+        await store.async_register(kiosk_id, "kiosk", "1.0", user_id=WRITER)

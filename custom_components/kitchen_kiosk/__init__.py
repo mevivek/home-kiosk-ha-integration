@@ -1,8 +1,8 @@
 """The Kitchen Kiosk integration.
 
-For now this only loads the shared store into `hass.data[DOMAIN][entry_id]` and purges
-expired tombstones once a day. WebSocket commands, entities and the panel
-come in later changes.
+Loads the shared store into `hass.data[DOMAIN][entry_id]`, purges expired
+tombstones once a day and registers the kitchen_kiosk/* WebSocket commands.
+Entities and the panel come in later changes.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .store import KioskStore
+from .websocket import async_register_commands
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -20,6 +21,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await store.async_load()
     store.async_start_daily_purge()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = store
+    async_register_commands(hass)
     return True
 
 

@@ -32,6 +32,11 @@ MAX_STORED_DATES: Final = 1000
 MAX_CATALOGUE: Final = 300
 MAX_EDITS_PER_APPLY: Final = 100
 MAX_DEVICES: Final = 20
+# Writer user ids accepted by kitchen_kiosk/set_writers.
+MAX_WRITERS: Final = 50
+# Keys in one device_settings call (the kiosk has 5 settings).
+MAX_SETTINGS_KEYS: Final = 10
+EPOCH_MAX: Final = 64
 NAME_MAX: Final = 60
 DEVICE_NAME_MAX: Final = 40
 LABEL_MAX: Final = 80
@@ -97,6 +102,13 @@ KIOSK_DEFAULTS: Final = MappingProxyType({
     SETTING_VOICE_ENABLED: False,
 })
 TV_DEFAULTS: Final = MappingProxyType({SETTING_PHOTO_INTERVAL: "H1"})
+
+# WebSocket error codes (fixed; messages never echo input).
+ERR_API_VERSION_MISMATCH: Final = "api_version_mismatch"
+ERR_UNAUTHORIZED: Final = "unauthorized"
+ERR_INVALID_FORMAT: Final = "invalid_format"
+ERR_NOT_FOUND: Final = "not_found"
+ERR_LIMIT_EXCEEDED: Final = "limit_exceeded"
 
 # Config entry options.
 CONF_WRITER_USER_IDS: Final = "writer_user_ids"

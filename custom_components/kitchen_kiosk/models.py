@@ -77,6 +77,10 @@ class Device:
     settings: Mapping[str, Any]
     last_seen: str | None
     app_version: str | None
+    # The Home Assistant user that first registered this device id. Only that
+    # user (or an admin, for settings) may act for the device. None for a
+    # device saved before bindings existed: the next register claims it.
+    owner_user_id: str | None = None
 
     def __post_init__(self) -> None:
         # Read-only, so a Device handed out can never change the store behind its back.
@@ -91,6 +95,7 @@ class Device:
             "settings": dict(self.settings),
             "last_seen": self.last_seen,
             "app_version": self.app_version,
+            "owner_user_id": self.owner_user_id,
         }
 
 
