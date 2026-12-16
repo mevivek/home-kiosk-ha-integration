@@ -97,3 +97,7 @@ KIOSK_DEFAULTS: Final = MappingProxyType({
     SETTING_VOICE_ENABLED: False,
 })
 TV_DEFAULTS: Final = MappingProxyType({SETTING_PHOTO_INTERVAL: "H1"})
+
+# Config entry options.
+CONF_WRITER_USER_IDS: Final = "writer_user_ids"
+DEFAULT_WRITER_USER_NAME: Final = "kitchen-kiosk"

@@ -2,7 +2,7 @@
   "domain": "kitchen_kiosk",
   "name": "Kitchen Kiosk",
   "codeowners": ["@mevivek"],
-  "config_flow": false,
+  "config_flow": true,
   "dependencies": [],
   "documentation": "https://github.com/mevivek/kitchen-kiosk-ha-integration",
   "integration_type": "hub",
