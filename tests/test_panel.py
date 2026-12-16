@@ -86,3 +86,21 @@ async def test_writers_ws_admin_only(hass, hass_ws_client, hass_admin_user):
     denied = await other_client.receive_json()
     assert denied["success"] is False
     assert denied["error"]["code"] == "unauthorized"
+
+
+def test_panel_has_pair_section():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    for command in (
+        "home_kiosk/pair_pending",
+        "home_kiosk/pair_approve",
+        "home_kiosk/pair_cancel_all",
+    ):
+        assert command in source
+    assert 'inputmode' in source and "[0-9]{6}" in source
+    assert "Living room TV" in source
+    assert "That code is not waiting. Check the TV." in source
+    assert "This TV user already has 3 displays." in source
+    assert "The Home Kiosk TV user is turned off in Home Assistant." in source
+    assert "The Home Kiosk TV user must not be an admin or a writer." in source
+    # Polling is stopped when the panel is removed.
+    assert "clearInterval" in source

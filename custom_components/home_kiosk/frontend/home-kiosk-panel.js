@@ -33,6 +33,16 @@ const BACKGROUND_STYLES = [
 
 const WEATHER_ENTITY_MAX = 80;
 
+const PAIR_POLL_MS = 3000;
+const PAIR_DEFAULT_NAME = "Living room TV";
+
+const PAIR_ERRORS = {
+  invalid_code: "That code is not waiting. Check the TV.",
+  too_many_tvs: "This TV user already has 3 displays.",
+  tv_user_inactive: "The Home Kiosk TV user is turned off in Home Assistant.",
+  tv_user_not_read_only: "The Home Kiosk TV user must not be an admin or a writer.",
+};
+
 const MIC_CORNERS = [
   ["LEFT", "Bottom left"],
   ["RIGHT", "Bottom right"],
@@ -72,6 +82,10 @@ class HomeKioskPanel extends HTMLElement {
     this._unsub = null;
     this._loading = false;
     this._mounted = false;
+    this._pairCard = null;
+    this._pairTimer = null;
+    this._pairBusy = false;
+    this._onVisibility = () => this._syncPairPolling();
   }
 
   set hass(hass) {
@@ -90,9 +104,13 @@ class HomeKioskPanel extends HTMLElement {
     if (this._hass && !this._snapshot && !this._loading) {
       this._bootstrap();
     }
+    document.addEventListener("visibilitychange", this._onVisibility);
+    this._syncPairPolling();
   }
 
   disconnectedCallback() {
+    document.removeEventListener("visibilitychange", this._onVisibility);
+    this._stopPairPolling();
     if (this._unsub) {
       this._unsub();
       this._unsub = null;
@@ -426,8 +444,129 @@ class HomeKioskPanel extends HTMLElement {
       this._renderDevicesCard(),
       this._renderWritersCard(),
       this._renderSyncCard(),
+      this._getPairCard(),
     ];
     this._grid.replaceChildren(...cards);
+    this._syncPairPolling();
+  }
+
+  _pairErrorText(err) {
+    const code = err && err.code;
+    if (code && PAIR_ERRORS[code]) return PAIR_ERRORS[code];
+    return err && err.message ? err.message : "Pairing failed.";
+  }
+
+  _syncPairPolling() {
+    const visible = !document.hidden;
+    if (this.isConnected && this._hass && this._pairCard && visible) {
+      if (!this._pairTimer) {
+        this._pairTimer = setInterval(() => this._refreshPending(), PAIR_POLL_MS);
+        this._refreshPending();
+      }
+    } else {
+      this._stopPairPolling();
+    }
+  }
+
+  _stopPairPolling() {
+    if (this._pairTimer) {
+      clearInterval(this._pairTimer);
+      this._pairTimer = null;
+    }
+  }
+
+  async _refreshPending() {
+    if (!this._hass || !this._pairList || this._pairBusy) return;
+    this._pairBusy = true;
+    try {
+      const res = await this._send({ type: "home_kiosk/pair_pending" });
+      const pending = (res && res.pending) || [];
+      this._pairCount.textContent =
+        pending.length === 0
+          ? "No displays are waiting."
+          : `${pending.length} display${pending.length === 1 ? " is" : "s are"} waiting.`;
+      const rows = pending.map((p) => {
+        const row = el("div", "item");
+        row.appendChild(el("span", "item-title", String(p.remote)));
+        row.appendChild(el("span", "item-sub", `${Number(p.age_s)} s ago`));
+        return row;
+      });
+      this._pairList.replaceChildren(...rows);
+    } catch (err) {
+      this._pairCount.textContent = this._pairErrorText(err);
+    } finally {
+      this._pairBusy = false;
+    }
+  }
+
+  _getPairCard() {
+    if (this._pairCard) return this._pairCard;
+    const card = this._card("Pair a display");
+    card.appendChild(
+      el("p", "muted", "Open Home Kiosk on the TV, then type the 6-digit code it shows. The TV must be on this network."),
+    );
+    this._pairCount = el("p", "muted", "Checking for waiting displays...");
+    this._pairList = el("div", "list");
+    card.append(this._pairCount, this._pairList);
+
+    const form = el("div", "form-grid");
+    form.style.marginTop = "12px";
+    const codeLbl = el("label", "field", "Code");
+    const code = el("input");
+    code.type = "text";
+    code.setAttribute("inputmode", "numeric");
+    code.setAttribute("pattern", "[0-9]{6}");
+    code.maxLength = 6;
+    code.autocomplete = "off";
+    codeLbl.appendChild(code);
+    const nameLbl = el("label", "field", "Name");
+    const name = el("input");
+    name.type = "text";
+    name.maxLength = 40;
+    name.value = PAIR_DEFAULT_NAME;
+    nameLbl.appendChild(name);
+    form.append(codeLbl, nameLbl);
+    card.appendChild(form);
+
+    const actions = el("div", "row");
+    const pairBtn = el("button", null, "Pair");
+    pairBtn.type = "button";
+    pairBtn.addEventListener("click", async () => {
+      const value = code.value.trim();
+      const label = name.value.trim();
+      if (!/^[0-9]{6}$/.test(value)) {
+        this._setStatus("Enter the 6-digit code shown on the TV.", true);
+        return;
+      }
+      if (label.length < 1 || label.length > 40) {
+        this._setStatus("Give the display a name of 1 to 40 characters.", true);
+        return;
+      }
+      code.value = "";
+      try {
+        const res = await this._send({ type: "home_kiosk/pair_approve", code: value, name: label });
+        this._setStatus(`Paired ${(res && res.name) || label}.`, false);
+        name.value = PAIR_DEFAULT_NAME;
+        this._refreshPending();
+      } catch (err) {
+        this._setStatus(this._pairErrorText(err), true);
+      }
+    });
+    const cancelBtn = el("button", "secondary", "Cancel all");
+    cancelBtn.type = "button";
+    cancelBtn.addEventListener("click", async () => {
+      try {
+        await this._send({ type: "home_kiosk/pair_cancel_all" });
+        this._setStatus("All waiting displays cancelled.", false);
+        this._refreshPending();
+      } catch (err) {
+        this._setStatus(this._pairErrorText(err), true);
+      }
+    });
+    actions.append(pairBtn, cancelBtn);
+    card.appendChild(actions);
+    this._pairCard = card;
+    return card;
   }
 
   _renderDatesCard() {
