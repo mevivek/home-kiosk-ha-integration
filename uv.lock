@@ -1203,6 +1203,21 @@ wheels = [
 ]
 
 [[package]]
+name = "home-kiosk-ha-integration"
+version = "0.2.0"
+source = { virtual = "." }
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest-homeassistant-custom-component" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest-homeassistant-custom-component", specifier = "==0.13.375" }]
+
+[[package]]
 name = "homeassistant"
 version = "2026.10.4"
 source = { registry = "https://pypi.org/simple" }
@@ -1366,21 +1381,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/62/f0/a6f48bf3f0c332846
 wheels = [
     { url = "https://files.pythonhosted.org/packages/37/bf/34a0cb59a2df3a29dcdc4789192db8d2df6d9671786e14a778e4ab5aff39/josepy-2.4.0-py3-none-any.whl", hash = "sha256:25cb886fbc441bee9c69fe24375ad08a7d078095c6268736d14e03062bf1e66c", size = 30185, upload-time = "2026-12-15T18:45:09.114Z" },
 ]
-
-[[package]]
-name = "kitchen-kiosk-ha-integration"
-version = "0.1.0"
-source = { virtual = "." }
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest-homeassistant-custom-component" },
-]
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest-homeassistant-custom-component", specifier = "==0.13.375" }]
 
 [[package]]
 name = "license-expression"
