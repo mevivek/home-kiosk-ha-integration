@@ -634,13 +634,16 @@ async def test_subscriptions_capped_per_connection(hass, env):
 
 async def test_unload_ends_subscriptions(hass, env):
     store = env.store
+    # The calendar entity listens to the store too: count only subscriptions on top of it.
+    base = len(store._listeners)
+    assert base == 1
     sub = {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 0, "epoch": store.epoch}
     await env.reader.send_json_auto_id(dict(sub))
     resp = await env.reader.receive_json(timeout=RECV_TIMEOUT)
     sub_id = resp["id"]
     assert resp["success"] is True
     assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["event"] == {"revision": 0, "changes": []}
-    assert len(store._listeners) == 1
+    assert len(store._listeners) == base + 1
 
     assert await hass.config_entries.async_unload(env.entry.entry_id)
     await hass.async_block_till_done()
@@ -657,9 +660,9 @@ async def test_unload_ends_subscriptions(hass, env):
     await hass.async_block_till_done()
     new_store = hass.data[DOMAIN][env.entry.entry_id]
     assert new_store is not store
-    assert len(new_store._listeners) == 0
+    assert len(new_store._listeners) == base
     await env.reader.send_json_auto_id(dict(sub))
     assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["success"] is True
     assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["event"] == {"resync": True}
-    assert len(new_store._listeners) == 1
+    assert len(new_store._listeners) == base + 1
     assert len(store._listeners) == 0

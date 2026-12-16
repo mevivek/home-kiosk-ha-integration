@@ -1,0 +1,87 @@
+add_family_date:
+  fields:
+    name:
+      required: true
+      selector:
+        text:
+    kind:
+      required: true
+      selector:
+        select:
+          translation_key: family_date_kind
+          options:
+            - birthday
+            - anniversary
+            - other
+    month:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 12
+          mode: box
+    day:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 31
+          mode: box
+    year:
+      required: false
+      selector:
+        number:
+          min: 1900
+          max: 2100
+          mode: box
+update_family_date:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+    name:
+      required: false
+      selector:
+        text:
+    kind:
+      required: false
+      selector:
+        select:
+          translation_key: family_date_kind
+          options:
+            - birthday
+            - anniversary
+            - other
+    month:
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 12
+          mode: box
+    day:
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 31
+          mode: box
+    year:
+      required: false
+      selector:
+        number:
+          min: 1900
+          max: 2100
+          mode: box
+    clear_year:
+      required: false
+      default: false
+      selector:
+        boolean:
+delete_family_date:
+  fields:
+    id:
+      required: true
+      selector:
+        text:

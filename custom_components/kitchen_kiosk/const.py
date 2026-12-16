@@ -6,6 +6,8 @@ from datetime import timedelta
 from types import MappingProxyType
 from typing import Final
 
+from homeassistant.const import Platform
+
 DOMAIN: Final = "kitchen_kiosk"
 
 # The WebSocket API version. Clients on a different major version get
@@ -117,3 +119,13 @@ ERR_LIMIT_EXCEEDED: Final = "limit_exceeded"
 # Config entry options.
 CONF_WRITER_USER_IDS: Final = "writer_user_ids"
 DEFAULT_WRITER_USER_NAME: Final = "kitchen-kiosk"
+
+# Calendar and services.
+HUB_DEVICE_NAME: Final = "Kitchen Kiosk hub"
+CALENDAR_UNIQUE_ID: Final = "kitchen_kiosk_family_dates"
+# Rejection-count attribution for edits made in Home Assistant's Calendar screen.
+CALENDAR_UI_USER: Final = "ha_calendar_ui"
+SERVICE_ADD_DATE: Final = "add_family_date"
+SERVICE_UPDATE_DATE: Final = "update_family_date"
+SERVICE_DELETE_DATE: Final = "delete_family_date"
+PLATFORMS: Final = [Platform.CALENDAR]
