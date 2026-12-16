@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+Full code rebrand from **Kitchen Kiosk** (`kitchen_kiosk`) to **Home Kiosk** (`home_kiosk`):
+
+- Renamed integration domain to `home_kiosk`, `.storage/home_kiosk`, WebSocket API commands (`home_kiosk/*`), services (`home_kiosk.*`), entities (`calendar.home_kiosk_family_dates`, `switch.home_kiosk_festival_art`, `select.home_kiosk_diet`), and static/panel paths (`/home_kiosk_static/home-kiosk-panel.js`, **Home Kiosk** sidebar panel with `mdi:tablet-dashboard`).
+- Updated default kiosk device name to `Kiosk`, default writer username suggestion to `home-kiosk`, and English/Hindi translations.
+- Breaking for `0.1.0` installs: remove the old `kitchen_kiosk` entry and add **Home Kiosk** again after updating.
+
 ## 0.1.0
 
 Initial release of the Home Kiosk Home Assistant integration:
