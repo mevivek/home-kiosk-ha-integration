@@ -20,6 +20,8 @@ from .common import date_item, new_id
 
 API = const.API_VERSION
 SECRET_NAME = "Ashavari"
+# A missing reply fails the test instead of hanging it.
+RECV_TIMEOUT = 10
 
 
 def _catalogue_item(cid: str = "holi") -> dict:
@@ -63,7 +65,7 @@ async def env(hass, hass_ws_client, hass_admin_user):
 
 async def _call(client, payload: dict) -> dict:
     await client.send_json_auto_id(dict(payload))
-    return await client.receive_json()
+    return await client.receive_json(timeout=RECV_TIMEOUT)
 
 
 def _err(resp: dict) -> str:
@@ -131,7 +133,10 @@ async def test_register_and_snapshot_roundtrip(hass, env):
     assert {(d["id"], d["deleted"]) for d in snap["family_dates"]} == {(live, False), (gone, True)}
     [device] = snap["devices"]
     assert device["device_id"] == device_id
-    assert device["owner_user_id"] == env.writer_user.id
+    # The binding is shown to admins only.
+    assert "owner_user_id" not in device
+    admin_snap = _ok(await _call(env.admin, {"type": "kitchen_kiosk/snapshot", "api_version": API}))
+    assert admin_snap["devices"][0]["owner_user_id"] == env.writer_user.id
     # Rejection counts are not in the snapshot (admin-only sync_status has them).
     assert "rejections" not in snap
 
@@ -146,13 +151,14 @@ async def test_api_version_mismatch(hass, env):
         {"type": "kitchen_kiosk/publish_catalogue", "items": []},
         {"type": "kitchen_kiosk/device_settings", "device_id": device_id, "settings": {}},
     ]
-    for command in commands:
-        assert _err(await _call(env.admin, {**command, "api_version": 2})) == "api_version_mismatch"
-        assert _err(await _call(env.admin, {**command, "api_version": 0})) == "api_version_mismatch"
-        # Not an int: a format error, never a 500.
-        assert _err(await _call(env.admin, {**command, "api_version": "1"})) == "invalid_format"
-        assert _err(await _call(env.admin, {**command, "api_version": True})) == "invalid_format"
-        assert _err(await _call(env.admin, dict(command))) == "invalid_format"
+    for client in (env.admin, env.writer):
+        for command in commands:
+            assert _err(await _call(client, {**command, "api_version": 2})) == "api_version_mismatch"
+            assert _err(await _call(client, {**command, "api_version": 0})) == "api_version_mismatch"
+            # Not an int: a format error, never a 500.
+            assert _err(await _call(client, {**command, "api_version": "1"})) == "invalid_format"
+            assert _err(await _call(client, {**command, "api_version": True})) == "invalid_format"
+            assert _err(await _call(client, dict(command))) == "invalid_format"
     # Nothing was registered or changed.
     assert env.store.revision == 0
     assert env.store.devices == ()
@@ -251,8 +257,13 @@ async def test_device_settings_only_own_and_valid(hass, env):
             "settings": settings,
         }
 
-    # Another user's device.
+    # Another user's device, also for a writer who is not its owner.
     assert _err(await _call(env.other, settings_call({"mic_corner": "LEFT"}))) == "unauthorized"
+    reader_device = new_id()
+    _ok(await _register(env.reader, reader_device))
+    revision = env.store.revision
+    resp = await _call(env.writer, settings_call({"mic_corner": "LEFT"}, reader_device))
+    assert _err(resp) == "unauthorized"
     # An unknown key, a bad value, a wrong type, a non-dict.
     assert _err(await _call(env.writer, settings_call({"brightness": 3}))) == "invalid_format"
     assert _err(await _call(env.writer, settings_call({"photo_interval": "H2"}))) == "invalid_format"
@@ -268,8 +279,7 @@ async def test_device_settings_only_own_and_valid(hass, env):
     assert _err(await _call(env.writer, settings_call({"mic_corner": "LEFT"}, "kitchen"))) == "invalid_format"
 
     assert env.store.revision == revision
-    [device] = env.store.devices
-    assert dict(device.settings) == dict(const.KIOSK_DEFAULTS)
+    assert all(dict(d.settings) == dict(const.KIOSK_DEFAULTS) for d in env.store.devices)
 
     # Its own user may.
     result = _ok(await _call(env.writer, settings_call({"mic_corner": "LEFT"})))
@@ -277,9 +287,10 @@ async def test_device_settings_only_own_and_valid(hass, env):
     # And an admin may set any device's settings.
     result = _ok(await _call(env.admin, settings_call({"voice_enabled": True})))
     assert result == {"revision": revision + 2}
-    [device] = env.store.devices
+    device = env.store.get_device(device_id)
     assert device.settings["mic_corner"] == "LEFT"
     assert device.settings["voice_enabled"] is True
+    assert dict(env.store.get_device(reader_device).settings) == dict(const.KIOSK_DEFAULTS)
 
 
 async def test_device_id_bound_to_first_user(hass, env, hass_storage, freezer):
@@ -320,6 +331,42 @@ async def test_register_limits_and_formats(hass, env):
     assert len(env.store.devices) == const.MAX_DEVICES
 
 
+async def test_non_writer_may_register_three_devices(hass, env):
+    for _ in range(const.MAX_DEVICES_PER_NON_WRITER):
+        _ok(await _register(env.reader))
+    revision = env.store.revision
+    assert _err(await _register(env.reader)) == "limit_exceeded"
+    assert _err(await _register(env.reader, kind="tv")) == "limit_exceeded"
+    assert env.store.revision == revision
+    # Its own devices still heartbeat.
+    own = env.store.devices[0].device_id
+    _ok(await _register(env.reader, own))
+    # Other users have their own allowance; writers and admins only the global cap.
+    _ok(await _register(env.other))
+    for _ in range(const.MAX_DEVICES_PER_NON_WRITER + 1):
+        _ok(await _register(env.writer))
+    _ok(await _register(env.admin))
+    assert len(env.store.devices) == 2 * const.MAX_DEVICES_PER_NON_WRITER + 3
+
+
+async def test_legacy_unbound_device_settings_admin_only(hass, env):
+    # A device saved before bindings existed has no owner.
+    device_id = new_id()
+    await env.store.async_register(device_id, "kiosk", "1.0")
+    assert env.store.get_device(device_id).owner_user_id is None
+    revision = env.store.revision
+    call = {
+        "type": "kitchen_kiosk/device_settings",
+        "api_version": API,
+        "device_id": device_id,
+        "settings": {"mic_corner": "LEFT"},
+    }
+    for client in (env.writer, env.reader):
+        assert _err(await _call(client, call)) == "unauthorized"
+    assert env.store.revision == revision
+    assert _ok(await _call(env.admin, call)) == {"revision": revision + 1}
+
+
 # --------------------------------------------------------------------------- subscribe
 
 
@@ -334,10 +381,10 @@ async def test_subscribe_replays_after_revision_and_unsubscribes(hass, env):
 
     sub = {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 1, "epoch": epoch}
     await env.reader.send_json_auto_id(sub)
-    resp = await env.reader.receive_json()
+    resp = await env.reader.receive_json(timeout=RECV_TIMEOUT)
     sub_id = resp["id"]
     assert resp["success"] is True
-    replay = await env.reader.receive_json()
+    replay = await env.reader.receive_json(timeout=RECV_TIMEOUT)
     assert replay["id"] == sub_id
     assert replay["type"] == "event"
     event = replay["event"]
@@ -351,7 +398,7 @@ async def test_subscribe_replays_after_revision_and_unsubscribes(hass, env):
 
     # Then one event per new revision.
     await store.async_apply([{"op": "set_diet", "value": "vegan"}], env.writer_user.id)
-    msg = await env.reader.receive_json()
+    msg = await env.reader.receive_json(timeout=RECV_TIMEOUT)
     assert msg["id"] == sub_id
     assert msg["event"]["revision"] == 4
     assert [c["type"] for c in msg["event"]["changes"]] == ["diet"]
@@ -364,8 +411,8 @@ async def test_subscribe_replays_after_revision_and_unsubscribes(hass, env):
     # So does a connection closing mid-stream.
     client = await env.client_for(env.other_user)
     await client.send_json_auto_id({**sub, "after_revision": 0})
-    assert (await client.receive_json())["success"] is True
-    replay = (await client.receive_json())["event"]
+    assert (await client.receive_json(timeout=RECV_TIMEOUT))["success"] is True
+    replay = (await client.receive_json(timeout=RECV_TIMEOUT))["event"]
     assert [c["revision"] for c in replay["changes"]] == [1, 2, 3, 4]
     assert len(store._listeners) == baseline + 1
     await client.close()
@@ -383,9 +430,14 @@ async def test_subscribe_resync_when_gap_too_old(hass, env, monkeypatch):
     assert store.revision == 3
 
     async def first_event(payload):
+        # Unsubscribes again: a connection may hold only 3 subscriptions.
         await env.reader.send_json_auto_id(payload)
-        assert (await env.reader.receive_json())["success"] is True
-        return (await env.reader.receive_json())["event"]
+        resp = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+        assert resp["success"] is True
+        event = (await env.reader.receive_json(timeout=RECV_TIMEOUT))["event"]
+        unsub = await _call(env.reader, {"type": "unsubscribe_events", "subscription": resp["id"]})
+        assert unsub["success"] is True
+        return event
 
     base = {"type": "kitchen_kiosk/subscribe", "api_version": API}
     # Older than the kept log.
@@ -462,6 +514,9 @@ async def test_admin_only_commands_refuse_non_admin(hass, env):
 async def test_schema_rejects_oversize_batches(hass, env):
     edit = {"op": "set_diet", "value": "jain"}
     too_many = [edit] * (const.MAX_EDITS_PER_APPLY + 1)
+    # A non-writer is refused before the size is even looked at.
+    resp = await _call(env.reader, {"type": "kitchen_kiosk/apply", "api_version": API, "edits": too_many})
+    assert _err(resp) == "unauthorized"
     resp = await _call(env.writer, {"type": "kitchen_kiosk/apply", "api_version": API, "edits": too_many})
     assert _err(resp) == "limit_exceeded"
     items = [_catalogue_item(f"f{i}") for i in range(const.MAX_CATALOGUE + 1)]
@@ -528,3 +583,83 @@ async def test_not_loaded_is_not_found(hass, env):
     await hass.async_block_till_done()
     resp = await _call(env.admin, {"type": "kitchen_kiosk/snapshot", "api_version": API})
     assert _err(resp) == "not_found"
+
+
+async def test_owner_hidden_from_non_admin_events(hass, env):
+    def sub(epoch=None):
+        return {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 0, "epoch": epoch}
+
+    device_id = new_id()
+    _ok(await _register(env.writer, device_id))
+    epoch = env.store.epoch
+    for client in (env.reader, env.admin):
+        await client.send_json_auto_id(sub(epoch))
+        assert (await client.receive_json(timeout=RECV_TIMEOUT))["success"] is True
+    reader_replay = (await env.reader.receive_json(timeout=RECV_TIMEOUT))["event"]
+    admin_replay = (await env.admin.receive_json(timeout=RECV_TIMEOUT))["event"]
+    assert "owner_user_id" not in reader_replay["changes"][0]["device"]
+    assert admin_replay["changes"][0]["device"]["owner_user_id"] == env.writer_user.id
+
+    await env.store.async_rename_device(device_id, "Hall")
+    reader_event = (await env.reader.receive_json(timeout=RECV_TIMEOUT))["event"]
+    admin_event = (await env.admin.receive_json(timeout=RECV_TIMEOUT))["event"]
+    assert reader_event["changes"][0]["device"]["name"] == "Hall"
+    assert "owner_user_id" not in reader_event["changes"][0]["device"]
+    assert admin_event["changes"][0]["device"]["owner_user_id"] == env.writer_user.id
+    # The store's own record is untouched.
+    assert env.store.get_device(device_id).owner_user_id == env.writer_user.id
+
+
+async def test_subscriptions_capped_per_connection(hass, env):
+    base = {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 0}
+    baseline = len(env.store._listeners)
+    ids = []
+    for _ in range(const.MAX_SUBSCRIPTIONS_PER_CONNECTION):
+        await env.reader.send_json_auto_id(dict(base))
+        resp = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+        assert resp["success"] is True
+        ids.append(resp["id"])
+        assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["event"] == {"resync": True}
+    assert _err(await _call(env.reader, base)) == "limit_exceeded"
+    assert len(env.store._listeners) == baseline + const.MAX_SUBSCRIPTIONS_PER_CONNECTION
+    # Another connection has its own allowance.
+    await env.other.send_json_auto_id(dict(base))
+    assert (await env.other.receive_json(timeout=RECV_TIMEOUT))["success"] is True
+    assert (await env.other.receive_json(timeout=RECV_TIMEOUT))["event"] == {"resync": True}
+    # Unsubscribing frees a slot.
+    assert (await _call(env.reader, {"type": "unsubscribe_events", "subscription": ids[0]}))["success"]
+    await env.reader.send_json_auto_id(dict(base))
+    assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["success"] is True
+
+
+async def test_unload_ends_subscriptions(hass, env):
+    store = env.store
+    sub = {"type": "kitchen_kiosk/subscribe", "api_version": API, "after_revision": 0, "epoch": store.epoch}
+    await env.reader.send_json_auto_id(dict(sub))
+    resp = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    sub_id = resp["id"]
+    assert resp["success"] is True
+    assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["event"] == {"revision": 0, "changes": []}
+    assert len(store._listeners) == 1
+
+    assert await hass.config_entries.async_unload(env.entry.entry_id)
+    await hass.async_block_till_done()
+    ended = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert ended["id"] == sub_id
+    assert ended["event"] == {"resync": True, "ended": True}
+    assert len(store._listeners) == 0
+    # The subscription is gone from the connection too.
+    resp = await _call(env.reader, {"type": "unsubscribe_events", "subscription": sub_id})
+    assert _err(resp) == "not_found"
+
+    # After a reload the client resubscribes with its old epoch and gets a resync.
+    assert await hass.config_entries.async_setup(env.entry.entry_id)
+    await hass.async_block_till_done()
+    new_store = hass.data[DOMAIN][env.entry.entry_id]
+    assert new_store is not store
+    assert len(new_store._listeners) == 0
+    await env.reader.send_json_auto_id(dict(sub))
+    assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["success"] is True
+    assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["event"] == {"resync": True}
+    assert len(new_store._listeners) == 1
+    assert len(store._listeners) == 0

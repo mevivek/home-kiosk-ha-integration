@@ -9,6 +9,10 @@ This is the security boundary for the shared household data:
 - Shared data (`apply`, `publish_catalogue`) is written only by users in the
   entry's `writer_user_ids` option, read live on every call, and by admins.
 - `rename_device`, `remove_device`, `set_writers` and `sync_status` are admin only.
+- A user who is neither a writer nor an admin may register at most 3 devices.
+- A device's `owner_user_id` is shown to admins only (snapshot and events).
+- At most 3 subscriptions per connection. Unloading the entry ends them all
+  with a final `{resync: true, ended: true}` event.
 
 Errors use fixed codes and fixed messages; nothing a client sent is ever
 echoed into an error or a log line. For that reason the command schema given
@@ -44,14 +48,19 @@ from .const import (
     ERR_NOT_FOUND,
     ERR_UNAUTHORIZED,
     MAX_CATALOGUE,
+    MAX_DEVICES_PER_NON_WRITER,
     MAX_EDITS_PER_APPLY,
     MAX_SETTINGS_KEYS,
+    MAX_SUBSCRIPTIONS_PER_CONNECTION,
     MAX_WRITERS,
 )
 from .models import validate_uuid4
 from .store import KioskStore, KioskStoreError
 
 _LOGGER = logging.getLogger(__name__)
+
+# entry_id -> {token: (connection, end)} for every open kitchen_kiosk/subscribe.
+DATA_SUBSCRIPTIONS = f"{DOMAIN}_subscriptions"
 
 _MESSAGES = {
     ERR_API_VERSION_MISMATCH: f"Unsupported API version; this server speaks {API_VERSION}.",
@@ -154,6 +163,26 @@ def _loaded(hass: HomeAssistant) -> tuple[ConfigEntry, KioskStore]:
     raise _Refused(ERR_NOT_FOUND)
 
 
+def _is_admin(connection: websocket_api.ActiveConnection) -> bool:
+    return connection.user is not None and connection.user.is_admin
+
+
+def _device_view(device: dict[str, Any], admin: bool) -> dict[str, Any]:
+    """A device dict as a caller may see it: the binding is for admins only."""
+    if admin:
+        return device
+    return {k: v for k, v in device.items() if k != "owner_user_id"}
+
+
+def _changes_view(changes: list[dict[str, Any]], admin: bool) -> list[dict[str, Any]]:
+    if admin:
+        return changes
+    return [
+        {**c, "device": _device_view(c["device"], False)} if "device" in c else c
+        for c in changes
+    ]
+
+
 def _is_writer(connection: websocket_api.ActiveConnection, entry: ConfigEntry) -> bool:
     user = connection.user
     if user is None:
@@ -240,6 +269,11 @@ def _command(
 )
 async def ws_register(hass, connection, msg_id, data, entry, store) -> None:
     """Register a kiosk or TV (or heartbeat). The id is bound to the first user."""
+    user = connection.user
+    if store.get_device(data["device_id"]) is None and not _is_writer(connection, entry):
+        owned = sum(1 for d in store.devices if d.owner_user_id == user.id)
+        if owned >= MAX_DEVICES_PER_NON_WRITER:
+            raise _Refused(ERR_LIMIT_EXCEEDED)
     device = await store.async_register(
         data["device_id"], data["kind"], data["app_version"], user_id=connection.user.id
     )
@@ -280,7 +314,10 @@ async def ws_device_settings(hass, connection, msg_id, data, entry, store) -> No
 @_command("kitchen_kiosk/snapshot", {})
 async def ws_snapshot(hass, connection, msg_id, data, entry, store) -> None:
     """Everything a client needs, tombstones included. Rejection counts are not here."""
-    connection.send_result(msg_id, store.snapshot())
+    snap = store.snapshot()
+    admin = _is_admin(connection)
+    snap["devices"] = [_device_view(d, admin) for d in snap["devices"]]
+    connection.send_result(msg_id, snap)
 
 
 @_command(
@@ -291,23 +328,51 @@ async def ws_snapshot(hass, connection, msg_id, data, entry, store) -> None:
     },
 )
 async def ws_subscribe(hass, connection, msg_id, data, entry, store) -> None:
-    """One replay event, then one event per new revision, until unsubscribed or closed."""
+    """One replay event, then one event per new revision, until unsubscribed or closed.
+
+    Unloading the entry ends the subscription with `{resync: true, ended: true}`.
+    """
+    subs = hass.data.setdefault(DATA_SUBSCRIPTIONS, {}).setdefault(entry.entry_id, {})
+    if sum(1 for conn, _ in subs.values() if conn is connection) >= MAX_SUBSCRIPTIONS_PER_CONNECTION:
+        raise _Refused(ERR_LIMIT_EXCEEDED)
+    admin = _is_admin(connection)
     replay = store.changes_since(data["after_revision"], data["epoch"])
     sent = store.revision
+
+    def event_for(changes: list[dict[str, Any]] | None) -> dict[str, Any]:
+        if changes is None:
+            return {"resync": True}
+        return {"revision": sent, "changes": _changes_view(changes, admin)}
 
     @callback
     def on_change() -> None:
         nonlocal sent
         changes = store.changes_since(sent, store.epoch)
         sent = store.revision
-        event = {"resync": True} if changes is None else {"revision": sent, "changes": changes}
-        connection.send_message(websocket_api.event_message(msg_id, event))
+        connection.send_message(websocket_api.event_message(msg_id, event_for(changes)))
 
-    # Home Assistant calls this on unsubscribe_events and on connection close.
-    connection.subscriptions[msg_id] = store.async_add_listener(on_change)
+    remove_listener = store.async_add_listener(on_change)
+    token = object()
+
+    @callback
+    def unsubscribe() -> None:
+        # Home Assistant calls this on unsubscribe_events and on connection close.
+        remove_listener()
+        subs.pop(token, None)
+
+    @callback
+    def end() -> None:
+        if connection.subscriptions.get(msg_id) is unsubscribe:
+            del connection.subscriptions[msg_id]
+        unsubscribe()
+        connection.send_message(
+            websocket_api.event_message(msg_id, {"resync": True, "ended": True})
+        )
+
+    subs[token] = (connection, end)
+    connection.subscriptions[msg_id] = unsubscribe
     connection.send_result(msg_id)
-    first = {"resync": True} if replay is None else {"revision": sent, "changes": replay}
-    connection.send_message(websocket_api.event_message(msg_id, first))
+    connection.send_message(websocket_api.event_message(msg_id, event_for(replay)))
 
 
 # ---------------------------------------------------------------------- shared writes
@@ -409,6 +474,18 @@ _COMMANDS = (
     ws_set_writers,
     ws_sync_status,
 )
+
+
+@callback
+def async_end_subscriptions(hass: HomeAssistant, entry_id: str) -> None:
+    """End every subscription to this entry's store (on unload), so clients resync."""
+    subs = hass.data.get(DATA_SUBSCRIPTIONS, {}).pop(entry_id, {})
+    for _, end in list(subs.values()):
+        end()
+    if not hass.data.get(DATA_SUBSCRIPTIONS):
+        hass.data.pop(DATA_SUBSCRIPTIONS, None)
+    if subs:
+        _LOGGER.debug("Ended %d subscriptions", len(subs))
 
 
 @callback

@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .store import KioskStore
-from .websocket import async_register_commands
+from .websocket import async_end_subscriptions, async_register_commands
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -26,7 +26,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Stop the purge timer, flush any pending save and drop the store."""
+    """End subscriptions, stop the purge timer, flush any pending save and drop the store."""
+    async_end_subscriptions(hass, entry.entry_id)
     domain_data = hass.data.get(DOMAIN, {})
     store: KioskStore | None = domain_data.pop(entry.entry_id, None)
     if store is not None:

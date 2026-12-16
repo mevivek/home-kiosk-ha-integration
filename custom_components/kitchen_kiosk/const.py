@@ -32,6 +32,10 @@ MAX_STORED_DATES: Final = 1000
 MAX_CATALOGUE: Final = 300
 MAX_EDITS_PER_APPLY: Final = 100
 MAX_DEVICES: Final = 20
+# New device ids one user who is neither a writer nor an admin may register.
+MAX_DEVICES_PER_NON_WRITER: Final = 3
+# Open kitchen_kiosk/subscribe subscriptions on one WebSocket connection.
+MAX_SUBSCRIPTIONS_PER_CONNECTION: Final = 3
 # Writer user ids accepted by kitchen_kiosk/set_writers.
 MAX_WRITERS: Final = 50
 # Keys in one device_settings call (the kiosk has 5 settings).
