@@ -108,6 +108,17 @@ async def test_non_local_ip_refused(hass, env, address):
     assert env.manager.pending() == []
 
 
+async def test_cloud_remote_ui_refused_even_from_lan(hass, env):
+    """A Cloud remote-UI request arrives from a local socket; it is still refused."""
+    with patch("custom_components.home_kiosk.http.is_cloud_connection", return_value=True) as cloud:
+        assert await env.post(_start()) == (403, {"error": "not_local"})
+        assert await env.post(None, raw=b"{") == (403, {"error": "not_local"})
+    assert cloud.called
+    assert env.manager.pending() == []
+    # Not through Cloud: the same LAN caller is served.
+    assert (await env.post(_start()))[0] == 200
+
+
 @pytest.mark.parametrize(
     "address", ["192.168.4.7", "10.1.2.3", "127.0.0.1", "fd00::1", "172.16.0.9", "fe80::1"]
 )

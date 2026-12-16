@@ -697,3 +697,22 @@ async def test_unload_ends_subscriptions(hass, env):
     assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["event"] == {"resync": True}
     assert len(new_store._listeners) == base + 1
     assert len(store._listeners) == 0
+
+
+async def test_set_writers_refuses_the_tv_user(hass, env):
+    tv = MockUser(name="Home Kiosk TV").add_to_hass(hass)
+    hass.config_entries.async_update_entry(env.entry, data={const.CONF_TV_USER_ID: tv.id})
+    options = dict(env.entry.options)
+
+    for user_ids in ([tv.id], [env.other_user.id, tv.id]):
+        resp = await _call(env.admin, {"type": "home_kiosk/set_writers", "user_ids": user_ids})
+        assert _err(resp) == "tv_user_not_allowed"
+        assert tv.id not in resp["error"]["message"]
+    assert dict(env.entry.options) == options
+
+    # The panel learns which user to leave out of its writer picker.
+    result = _ok(await _call(env.admin, {"type": "home_kiosk/writers"}))
+    assert result == {"user_ids": [env.writer_user.id], "tv_user_id": tv.id}
+    # Other users are still fine.
+    result = _ok(await _call(env.admin, {"type": "home_kiosk/set_writers", "user_ids": [env.other_user.id]}))
+    assert result == {"user_ids": [env.other_user.id]}

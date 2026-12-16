@@ -8,17 +8,21 @@ family-date services.
 
 from __future__ import annotations
 
+import logging
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 
-from .const import DEVICE_KIND_KIOSK, DOMAIN, PLATFORMS
+from .const import CONF_TV_USER_ID, DEVICE_KIND_KIOSK, DOMAIN, PLATFORMS, TV_USER_NAME
 from .http import async_register_pair_view
 from .pairing import DATA_PAIRING, PairingManager
 from .panel import async_register_panel, async_unregister_panel
 from .services import async_register_services, async_unregister_services
 from .store import KioskStore, KioskStoreError
 from .websocket import async_end_subscriptions, async_register_commands
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _sync_device_registry(
@@ -115,6 +119,32 @@ async def async_remove_config_entry_device(
         if domain == DOMAIN:
             try:
                 await store.async_remove_device(device_id)
-            except KioskStoreError:
-                pass
+            except KioskStoreError as err:
+                # Already gone from the store; the registry entry may still go.
+                _LOGGER.debug("Device removal: store refused (%s)", err.code)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """On removing the integration, delete the TV user it created.
+
+    Home Assistant's `async_remove_user` revokes every refresh token of that
+    user first, so every paired TV loses access. A user id that now names
+    anyone else (an admin, a system user, a renamed user) is left alone.
+    """
+    user_id = entry.data.get(CONF_TV_USER_ID)
+    if not isinstance(user_id, str):
+        return
+    user = await hass.auth.async_get_user(user_id)
+    if user is None:
+        return
+    if (
+        user.is_owner
+        or user.is_admin
+        or user.system_generated
+        or user.name != TV_USER_NAME
+    ):
+        _LOGGER.warning("Integration removed: the stored TV user id does not match; user kept")
+        return
+    await hass.auth.async_remove_user(user)
+    _LOGGER.debug("Integration removed: TV user and its tokens deleted")

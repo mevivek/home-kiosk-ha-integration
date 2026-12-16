@@ -41,6 +41,7 @@ from .auth import is_writer
 from .const import (
     API_VERSION,
     APP_VERSION_MAX,
+    CONF_TV_USER_ID,
     CONF_WRITER_USER_IDS,
     DEVICE_NAME_MAX,
     DOMAIN,
@@ -52,6 +53,7 @@ from .const import (
     ERR_NOT_FOUND,
     ERR_TOO_MANY_TVS,
     ERR_TV_USER_INACTIVE,
+    ERR_TV_USER_NOT_ALLOWED,
     ERR_TV_USER_NOT_READ_ONLY,
     ERR_UNAUTHORIZED,
     MAX_CATALOGUE,
@@ -80,6 +82,7 @@ _MESSAGES = {
     ERR_TOO_MANY_TVS: "Too many TVs.",
     ERR_TV_USER_NOT_READ_ONLY: "The TV user must not be an admin or a writer.",
     ERR_TV_USER_INACTIVE: "The TV user is disabled.",
+    ERR_TV_USER_NOT_ALLOWED: "The TV user cannot be a writer.",
 }
 
 # KioskStoreError codes to API error codes.
@@ -450,6 +453,9 @@ async def ws_set_writers(hass, connection, msg_id, data, entry, store) -> None:
         _str_max(_ID_MAX)(user_id)
         if user_id not in user_ids:
             user_ids.append(user_id)
+    tv_user_id = entry.data.get(CONF_TV_USER_ID)
+    if isinstance(tv_user_id, str) and tv_user_id in user_ids:
+        raise _Refused(ERR_TV_USER_NOT_ALLOWED)
     for user_id in user_ids:
         user = await hass.auth.async_get_user(user_id)
         if user is None or not user.is_active or user.system_generated:
@@ -469,10 +475,14 @@ async def ws_sync_status(hass, connection, msg_id, data, entry, store) -> None:
 
 @_command("home_kiosk/writers", {}, admin=True, api_version_required=False)
 async def ws_writers(hass, connection, msg_id, data, entry, store) -> None:
-    """Return configured writer user ids (admin)."""
+    """Return configured writer user ids and the TV user id, which can never be one (admin)."""
+    tv_user_id = entry.data.get(CONF_TV_USER_ID)
     connection.send_result(
         msg_id,
-        {"user_ids": list(entry.options.get(CONF_WRITER_USER_IDS, []))},
+        {
+            "user_ids": list(entry.options.get(CONF_WRITER_USER_IDS, [])),
+            "tv_user_id": tv_user_id if isinstance(tv_user_id, str) else None,
+        },
     )
 
 

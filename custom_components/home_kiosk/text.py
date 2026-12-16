@@ -7,7 +7,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DEVICE_KIND_TV, DOMAIN, SETTING_WEATHER_ENTITY, WEATHER_ENTITY_MAX
+from .const import (
+    DEVICE_KIND_TV,
+    DOMAIN,
+    SETTING_WEATHER_ENTITY,
+    WEATHER_ENTITY_MAX,
+    WEATHER_ENTITY_PATTERN,
+)
 from .entity import KioskDeviceEntity
 from .store import KioskStore
 
@@ -53,6 +59,8 @@ class DeviceWeatherEntityText(KioskDeviceEntity, TextEntity):
     _attr_mode = TextMode.TEXT
     _attr_native_min = 0
     _attr_native_max = WEATHER_ENTITY_MAX
+    # Home Assistant checks this on set and on state; empty (no weather) must pass.
+    _attr_pattern = f"^$|{WEATHER_ENTITY_PATTERN}"
 
     def __init__(
         self, entry: ConfigEntry, store: KioskStore, device_id: str

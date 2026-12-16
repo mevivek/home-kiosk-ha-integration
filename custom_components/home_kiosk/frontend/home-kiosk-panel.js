@@ -75,6 +75,7 @@ class HomeKioskPanel extends HTMLElement {
     this._snapshot = null;
     this._users = [];
     this._writerIds = new Set();
+    this._tvUserId = null;
     this._rejections = {};
     this._editingDateId = null;
     this._statusText = "";
@@ -345,6 +346,7 @@ class HomeKioskPanel extends HTMLElement {
     this._snapshot = snap;
     this._rejections = (status && status.rejections) || {};
     this._writerIds = new Set((writers && writers.user_ids) || []);
+    this._tvUserId = (writers && typeof writers.tv_user_id === "string") ? writers.tv_user_id : null;
     this._users = Array.isArray(users) ? users : [];
     this._render();
   }
@@ -957,8 +959,11 @@ class HomeKioskPanel extends HTMLElement {
   _renderWritersCard() {
     const card = this._card("Writers");
     card.appendChild(el("p", "muted", "Administrators can always edit. Pick other active users allowed to change shared data."));
-    const activeUsers = this._users.filter((u) => u && u.is_active && !u.system_generated);
-    const selected = new Set(this._writerIds);
+    // The Home Kiosk TV user can never be a writer (set_writers refuses it).
+    const activeUsers = this._users.filter(
+      (u) => u && u.is_active && !u.system_generated && u.id !== this._tvUserId,
+    );
+    const selected = new Set([...this._writerIds].filter((id) => id !== this._tvUserId));
     const list = el("div", "list");
     if (activeUsers.length === 0) {
       list.appendChild(el("p", "muted", "No user list returned."));

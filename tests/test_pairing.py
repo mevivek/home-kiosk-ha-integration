@@ -22,7 +22,12 @@ from homeassistant.auth.models import TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
 
 from custom_components.home_kiosk import const
 from custom_components.home_kiosk.const import DOMAIN
-from custom_components.home_kiosk.pairing import DATA_PAIRING, PairingError, RateLimiter
+from custom_components.home_kiosk.pairing import (
+    DATA_PAIRING,
+    PairingError,
+    PairingManager,
+    RateLimiter,
+)
 
 from .common import new_id
 
@@ -302,3 +307,39 @@ def test_rate_limiter_sliding_window():
     assert limiter.allow("10.0.0.2", "poll")
     now[0] = 60.0
     assert limiter.allow("10.0.0.1", "poll")
+
+
+async def test_wall_clock_step_back_does_not_extend_code_or_token(hass, env, freezer):
+    """Lifetimes run on the monotonic clock: a wall-clock step back changes nothing."""
+    mono = [1000.0]
+    manager = PairingManager(hass, env.entry, env.store, clock=lambda: mono[0])
+
+    pending = manager.start(new_id(), REMOTE)
+    freezer.move_to("2026-12-16T07:00:00+00:00")  # wall clock one hour back
+    mono[0] += const.PAIR_CODE_TTL - 1
+    assert manager.poll(pending["pair_id"]) == {"status": "pending"}
+    mono[0] += 1
+    assert manager.poll(pending["pair_id"]) is None
+
+    device_id = new_id()
+    started = manager.start(device_id, REMOTE)
+    await manager.approve(started["code"], "Den TV", env.admin)
+    refresh_id = env.store.paired_token_id(device_id)
+    assert hass.auth.async_get_refresh_token(refresh_id) is not None
+    freezer.move_to("2026-12-16T06:00:00+00:00")  # and back again
+    mono[0] += const.PAIR_TOKEN_TTL
+    assert manager.poll(started["pair_id"]) is None
+    assert hass.auth.async_get_refresh_token(refresh_id) is None
+    assert env.store.paired_token_id(device_id) is None
+    await manager.shutdown()
+
+
+async def test_wall_clock_step_back_does_not_reset_rate_window(hass, env, freezer):
+    mono = [0.0]
+    manager = PairingManager(hass, env.entry, env.store, clock=lambda: mono[0])
+    for _ in range(const.PAIR_RATE["start"]):
+        assert manager.limiter.allow(REMOTE, "start")
+    freezer.move_to("2026-12-16T07:00:00+00:00")
+    assert not manager.limiter.allow(REMOTE, "start")
+    mono[0] += const.PAIR_RATE_WINDOW
+    assert manager.limiter.allow(REMOTE, "start")

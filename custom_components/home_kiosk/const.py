@@ -145,6 +145,7 @@ ERR_INVALID_CODE: Final = "invalid_code"
 ERR_TOO_MANY_TVS: Final = "too_many_tvs"
 ERR_TV_USER_NOT_READ_ONLY: Final = "tv_user_not_read_only"
 ERR_TV_USER_INACTIVE: Final = "tv_user_inactive"
+ERR_TV_USER_NOT_ALLOWED: Final = "tv_user_not_allowed"
 
 # Config entry options.
 CONF_WRITER_USER_IDS: Final = "writer_user_ids"

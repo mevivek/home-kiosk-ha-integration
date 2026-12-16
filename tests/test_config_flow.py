@@ -130,3 +130,17 @@ async def test_unload_and_reload(hass):
     second = hass.data[DOMAIN][entry.entry_id]
     assert isinstance(second, KioskStore)
     assert second is not first
+
+
+async def test_options_never_offer_the_tv_user(hass):
+    tv = await _add_user(hass, "Home Kiosk TV")
+    asha = await _add_user(hass, "Asha")
+    entry = MockConfigEntry(domain=DOMAIN, data={"tv_user_id": tv.id}, options={WRITERS: []})
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    values = _option_values(result)
+    assert asha.id in values
+    assert tv.id not in values
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(result["flow_id"], {WRITERS: [tv.id]})
+    assert entry.options[WRITERS] == []

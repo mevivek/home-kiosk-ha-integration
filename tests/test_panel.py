@@ -75,7 +75,7 @@ async def test_writers_ws_admin_only(hass, hass_ws_client, hass_admin_user):
     await admin_client.send_json_auto_id({"type": "home_kiosk/writers"})
     resp = await admin_client.receive_json()
     assert resp["success"] is True
-    assert resp["result"] == {"user_ids": ["u-writer"]}
+    assert resp["result"] == {"user_ids": ["u-writer"], "tv_user_id": None}
 
     other_user = await hass.auth.async_create_user("Guest")
     refresh_token = await hass.auth.async_create_refresh_token(other_user, client_id="test-client")
@@ -104,3 +104,9 @@ def test_panel_has_pair_section():
     assert "The Home Kiosk TV user must not be an admin or a writer." in source
     # Polling is stopped when the panel is removed.
     assert "clearInterval" in source
+
+
+def test_panel_writer_picker_leaves_out_the_tv_user():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "writers.tv_user_id" in source
+    assert "u.id !== this._tvUserId" in source

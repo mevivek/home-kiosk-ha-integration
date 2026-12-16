@@ -13,6 +13,9 @@ the device is removed, and when an approved token is not collected within
 Everything here lives in memory except the TV user id (entry data) and the
 paired refresh token ids (the store). Never logged: codes, pair ids, tokens,
 names. Logged at debug: counts and outcomes.
+
+Code and token lifetimes and the rate windows run on a monotonic clock, so a
+wall-clock step (NTP, a manual change) can neither extend nor cut them short.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 import logging
 import re
 import secrets
@@ -33,7 +37,6 @@ from homeassistant.auth.models import TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN, User
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
-from homeassistant.util import dt as dt_util
 
 from .auth import is_writer
 from .const import (
@@ -133,14 +136,15 @@ class _Pairing:
     code: str | None
     device_id: str
     remote: str
-    started: datetime
+    # Monotonic seconds.
+    started: float
     status: str = _PENDING
     failed: int = 0
     # Set on approval; the token is held in memory only until collected.
     token: str | None = None
     refresh_id: str | None = None
     device_name: str | None = None
-    approved_at: datetime | None = None
+    approved_at: float | None = None
     created_device: bool = False
     cancel_timer: CALLBACK_TYPE | None = None
 
@@ -157,15 +161,16 @@ class PairingManager:
         hass: HomeAssistant,
         entry: ConfigEntry,
         store: KioskStore,
-        now: Callable[[], datetime] = dt_util.utcnow,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self.store = store
-        self._now = now
+        # Looked up on each call (not bound here) so tests can freeze it.
+        self._clock: Callable[[], float] = clock or (lambda: time.monotonic())
         self._open: list[_Pairing] = []
         self._lock = asyncio.Lock()
-        self.limiter = RateLimiter(PAIR_RATE, clock=lambda: self._now().timestamp())
+        self.limiter = RateLimiter(PAIR_RATE, clock=self._clock)
 
     # ------------------------------------------------------------------ TV side
 
@@ -192,7 +197,7 @@ class PairingManager:
             code=code,
             device_id=device_id,
             remote=remote,
-            started=self._now(),
+            started=self._clock(),
         )
         self._open.append(pairing)
         _LOGGER.debug("Pair started: %d open", len(self._open))
@@ -239,9 +244,9 @@ class PairingManager:
     def pending(self) -> list[dict[str, Any]]:
         """Pairings waiting for a code: age and address only, never the code."""
         self._expire()
-        now = self._now()
+        now = self._clock()
         return [
-            {"age_s": int((now - p.started).total_seconds()), "remote": p.remote}
+            {"age_s": max(0, int(now - p.started)), "remote": p.remote}
             for p in self._open
             if p.status == _PENDING
         ]
@@ -325,9 +330,11 @@ class PairingManager:
         match.token = token
         match.refresh_id = refresh.id
         match.device_name = name
-        match.approved_at = self._now()
+        match.approved_at = self._clock()
         match.created_device = existing is None
-        match.cancel_timer = async_call_later(self.hass, PAIR_TOKEN_TTL, self._on_timer)
+        match.cancel_timer = async_call_later(
+            self.hass, PAIR_TOKEN_TTL, partial(self._on_token_timer, match)
+        )
         _LOGGER.debug("Pair approved: %d open", len(self._open))
         return {"device_id": device_id, "name": name}
 
@@ -385,19 +392,24 @@ class PairingManager:
         _LOGGER.debug("Pair approve refused: %s, %d cancelled", ERR_INVALID_CODE, cancelled)
 
     @callback
-    def _on_timer(self, _now: datetime) -> None:
+    def _on_token_timer(self, pairing: _Pairing, _now: datetime) -> None:
+        # The loop may fire a hair early; the token's time is up regardless.
+        pairing.cancel_timer = None
+        if pairing in self._open and pairing.status == _APPROVED:
+            self._drop(pairing)
+            _LOGGER.debug("Pair expired: 1")
         self._expire()
 
     @callback
     def _expire(self) -> None:
-        now = self._now()
+        now = self._clock()
         expired = 0
         for pairing in list(self._open):
             if pairing.status == _PENDING:
-                gone = (now - pairing.started).total_seconds() >= PAIR_CODE_TTL
+                gone = now - pairing.started >= PAIR_CODE_TTL
             else:
                 assert pairing.approved_at is not None
-                gone = (now - pairing.approved_at).total_seconds() >= PAIR_TOKEN_TTL
+                gone = now - pairing.approved_at >= PAIR_TOKEN_TTL
             if gone:
                 self._drop(pairing)
                 expired += 1

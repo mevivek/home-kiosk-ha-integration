@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, time, timezone
 
 import pytest
+import voluptuous as vol
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.const import Platform
@@ -227,6 +228,7 @@ async def test_tv_background_select_and_weather_text_entities(hass, setup):
     assert hass.states.get(weather_eid).state == "weather.home"
     assert hass.states.get(weather_eid).attributes["max"] == 80
     assert hass.states.get(weather_eid).attributes["mode"] == "text"
+    assert hass.states.get(weather_eid).attributes["pattern"] == r"^$|^weather\.[a-z0-9_]{1,64}$"
 
     events: list[dict] = []
     unsub = store.async_add_listener(lambda: events.append(store.snapshot()))
@@ -280,3 +282,46 @@ async def test_rename_updates_device_registry_name(hass, setup):
     await store.async_rename_device(kiosk_id, "Pantry Kiosk")
     await hass.async_block_till_done()
     assert dev_reg.async_get_device_by_identifier((DOMAIN, kiosk_id), entry.entry_id).name == "Pantry Kiosk"
+
+
+async def test_weather_text_pattern_allows_empty_and_refuses_others(hass, setup):
+    entry, store = setup
+    tv_id = new_id()
+    await store.async_register(tv_id, "tv", "0.9.0", user_id="u1")
+    await hass.async_block_till_done()
+    weather_eid = er.async_get(hass).async_get_entity_id(
+        Platform.TEXT, DOMAIN, f"home_kiosk_{tv_id}_weather_entity"
+    )
+
+    # Empty turns the weather line off and must stay allowed.
+    await hass.services.async_call("text", "set_value", {"entity_id": weather_eid, "value": ""}, blocking=True)
+    assert store.get_device(tv_id).settings["weather_entity"] == ""
+    assert hass.states.get(weather_eid).state == ""
+
+    # The pattern refuses before the store sees it.
+    for bad in ("weather.", "Weather.home", "sensor.home"):
+        with pytest.raises(ValueError):
+            await hass.services.async_call("text", "set_value", {"entity_id": weather_eid, "value": bad}, blocking=True)
+    # Python's `$` also matches before a final newline; the store's full match refuses it.
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            "text", "set_value", {"entity_id": weather_eid, "value": "weather.home\n"}, blocking=True
+        )
+    assert store.get_device(tv_id).settings["weather_entity"] == ""
+
+
+async def test_remove_config_entry_device_logs_store_refusal(hass, setup, caplog):
+    entry, store = setup
+    kiosk_id = new_id()
+    await store.async_register(kiosk_id, "kiosk", "1.0", user_id="u1")
+    await hass.async_block_till_done()
+    kiosk_dev = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, kiosk_id), entry.entry_id)
+    # Gone from the store already (e.g. removed in the panel): the store refuses.
+    await store.async_remove_device(kiosk_id)
+
+    caplog.set_level("DEBUG", logger="custom_components.home_kiosk")
+    assert await async_remove_config_entry_device(hass, entry, kiosk_dev) is True
+    refused = [r for r in caplog.records if "store refused" in r.getMessage()]
+    assert len(refused) == 1
+    assert "unknown_device" in refused[0].getMessage()
+    assert kiosk_id not in refused[0].getMessage()

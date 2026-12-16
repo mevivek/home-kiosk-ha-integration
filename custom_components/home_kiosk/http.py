@@ -1,7 +1,8 @@
 """POST /api/home_kiosk/pair: the TV's unauthenticated pairing endpoint.
 
-Order of checks: the caller must be on the local network (else 403
-`not_local`, before anything else), the body must be at most 1 KiB of JSON
+Order of checks: the caller must be on the local network and not come in
+through Home Assistant Cloud remote access (else 403 `not_local`, before
+anything else), the body must be at most 1 KiB of JSON
 naming a known action (else 400), the caller's per-action rate must allow it
 (else 429), then the action's fields are checked and the work is done.
 
@@ -23,6 +24,7 @@ import voluptuous as vol
 
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.network import is_cloud_connection
 from homeassistant.util.network import is_local
 
 from .const import API_VERSION, DOMAIN, PAIR_BODY_MAX
@@ -54,7 +56,15 @@ def _bad() -> web.Response:
     return _reply({"error": "bad_request"}, 400)
 
 
-def _remote_is_local(remote: str | None) -> bool:
+def _remote_is_local(hass: HomeAssistant, remote: str | None) -> bool:
+    """True for a local-network caller, as Home Assistant's own local-only check.
+
+    A Cloud remote-UI request reaches HA from a local socket, so it is refused
+    by `is_cloud_connection` first, exactly as `async_user_not_allowed_do_auth`
+    (homeassistant/components/http/auth_util.py) does for local-only users.
+    """
+    if is_cloud_connection(hass):
+        return False
     if not remote:
         return False
     try:
@@ -102,8 +112,9 @@ class PairView(HomeAssistantView):
 
     async def post(self, request: web.Request) -> web.Response:
         """Handle one pairing request."""
+        hass = request.app[KEY_HASS]
         remote = request.remote
-        if not _remote_is_local(remote):
+        if not _remote_is_local(hass, remote):
             _LOGGER.debug("Pair request refused: not_local")
             return _reply({"error": "not_local"}, 403)
         assert remote is not None
@@ -123,7 +134,6 @@ class PairView(HomeAssistantView):
         if not isinstance(action, str) or action not in _FIELDS:
             return _bad()
 
-        hass = request.app[KEY_HASS]
         manager = _manager(hass)
         if manager is None:
             _LOGGER.debug("Pair request refused: not loaded")
