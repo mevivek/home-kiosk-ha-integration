@@ -58,6 +58,7 @@ from .const import (
     TOGGLE_SCOPE_ART_ALL,
     TOMBSTONE_TTL,
 )
+from .announcements import AnnouncementBoard
 from .models import (
     Device,
     FamilyDate,
@@ -133,6 +134,8 @@ class KioskStore:
         self._dirty = False
         self._listeners: list[Callable[[], None]] = []
         self._cancel_purge: CALLBACK_TYPE | None = None
+        # Messages to displays; saved with the rest but outside revisions.
+        self.announcements = AnnouncementBoard(hass, self._schedule_save)
 
     # ------------------------------------------------------------------ load/save
 
@@ -163,6 +166,8 @@ class KioskStore:
             self._paired_tokens = {
                 str(k): str(v) for k, v in saved.get("paired_tokens", {}).items()
             }
+            self.announcements.load(saved.get("announcements", []), self._devices)
+        self.announcements.schedule_expiry()
         # The change log did not survive the restart: new epoch, empty log.
         self._changes.clear()
         self._log_floor = self._revision
@@ -187,6 +192,7 @@ class KioskStore:
             "devices": [d.as_dict() for d in self._devices.values()],
             "rejections": dict(self._rejections),
             "paired_tokens": dict(self._paired_tokens),
+            "announcements": self.announcements.dump(),
         }
 
     @callback
@@ -594,7 +600,9 @@ class KioskStore:
         del self._devices[device_id]
         self.revoke_paired_token(device_id)
         _LOGGER.debug("Removed device %s", device_id)
-        return self._commit([{"type": "device_removed", "device_id": device_id}])
+        revision = self._commit([{"type": "device_removed", "device_id": device_id}])
+        self.announcements.device_removed(device_id)
+        return revision
 
     # ------------------------------------------------------------------ paired TVs
 
@@ -684,6 +692,7 @@ class KioskStore:
         if self._cancel_purge is not None:
             self._cancel_purge()
             self._cancel_purge = None
+        self.announcements.shutdown()
         if self._dirty:
             # async_save also cancels the pending delayed write.
             await self._store.async_save(self._data_to_save())

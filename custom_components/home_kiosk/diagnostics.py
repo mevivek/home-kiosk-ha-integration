@@ -1,6 +1,6 @@
 """Diagnostics: counts, versions and device details only.
 
-No names, dates, device ids or user ids.
+No names, dates, device ids, user ids or announcement text.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ async def async_get_config_entry_diagnostics(
             "catalogue": len(snap["catalogue"]),
             "devices": len(store.devices),
             "refused_edits": sum(store.rejection_counts.values()),
+            # Counts only: announcement text is never in diagnostics.
+            "announcements": store.announcements.active_count,
         },
         # What each display reported about itself; never its id or name.
         "devices": sorted(

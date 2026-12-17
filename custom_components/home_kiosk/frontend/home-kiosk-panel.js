@@ -38,6 +38,15 @@ const CLOCK_STYLES = [
 const WEATHER_ENTITY_MAX = 80;
 
 const PAIR_POLL_MS = 3000;
+const ANN_POLL_MS = 30000;
+const ANN_TEXT_MAX = 200;
+
+const ANN_DURATIONS = [
+  ["5m", "5 minutes"],
+  ["1h", "1 hour"],
+  ["midnight", "Until midnight"],
+  ["none", "Until cancelled"],
+];
 
 const PAIR_ERRORS = {
   invalid_code: "That code is not waiting. Check the TV.",
@@ -140,6 +149,35 @@ export function relativeTime(iso, now) {
   if (h < 24) return `${h} h ago`;
   const days = Math.round(h / 24);
   return `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
+/** Whole seconds from `now` to the next local midnight, never less than 60. */
+export function secondsUntilMidnight(now) {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return Math.max(60, Math.ceil((next.getTime() - now.getTime()) / 1000));
+}
+
+/** Seconds a message stays up for a duration choice ("5m", "1h", "midnight"), or null for "none". */
+export function announcementDuration(choice, now) {
+  if (choice === "5m") return 300;
+  if (choice === "1h") return 3600;
+  if (choice === "midnight") return secondsUntilMidnight(now);
+  return null;
+}
+
+/** "under a minute", "5 min", "2 h", "3 days", or "" when there is no (valid) end time. */
+export function timeLeft(expiresIso, now) {
+  if (!expiresIso) return "";
+  const end = new Date(expiresIso).getTime();
+  if (Number.isNaN(end)) return "";
+  const s = Math.round((end - now.getTime()) / 1000);
+  if (s < 60) return "under a minute";
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min`;
+  const hours = Math.round(m / 60);
+  if (hours < 24) return `${hours} h`;
+  const days = Math.round(hours / 24);
+  return `${days} ${days === 1 ? "day" : "days"}`;
 }
 
 const NOT_REPORTED = "Not reported";
@@ -827,6 +865,45 @@ const STYLE = `
   .pair-msg { font-size: 13px; min-height: 20px; margin: 0; }
   .pair-msg.bad { color: var(--hk-error); }
   .pair-msg.good { color: var(--hk-success); }
+  .ann-form { display: grid; gap: 14px; }
+  .ann-form textarea {
+    width: 100%;
+    min-height: 64px;
+    padding: 8px 12px;
+    font: inherit;
+    color: var(--hk-text);
+    background: var(--hk-surface);
+    border: 1px solid var(--hk-line);
+    border-radius: var(--hk-radius);
+    color-scheme: inherit;
+    resize: vertical;
+  }
+  .ann-form textarea:hover { border-color: color-mix(in srgb, var(--hk-text) 35%, transparent); }
+  .ann-form textarea:focus { border-color: var(--hk-accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--hk-accent) 25%, transparent); }
+  .ann-count { font-size: 12.5px; color: var(--hk-muted); justify-self: end; }
+  .ann-targets { display: grid; gap: 2px; }
+  .ann-check { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; overflow-wrap: anywhere; min-width: 0; }
+  .ann-check input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--hk-accent); }
+  .ann-opts { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-start; }
+  .ann-opts .field { flex: 1 1 200px; }
+  .ann-error { margin: 0; font-size: 13px; color: var(--hk-error); }
+  .ann-error:empty { display: none; }
+  .ann-list { display: grid; gap: 10px; margin-top: 18px; }
+  .ann-list h3 { margin: 0; }
+  .ann-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--hk-line);
+    border-radius: var(--hk-radius);
+    background: var(--hk-sunken);
+  }
+  .ann-item > div { min-width: 0; display: grid; gap: 4px; }
+  .ann-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .ann-meta { margin: 0; font-size: 12.5px; color: var(--hk-muted); overflow-wrap: anywhere; }
+  .ann-item .btn { flex: none; }
   .pair-banner {
     display: flex;
     align-items: center;
@@ -1254,6 +1331,7 @@ const STYLE = `
     .editing { margin: 6px -10px; padding: 14px 10px; }
     .fest-table th.col { width: 64px; }
     .art-cell { flex-wrap: wrap; justify-content: center; }
+    .ann-opts { display: grid; gap: 14px; }
   }
   @media (max-width: 420px) {
     .night { grid-template-columns: minmax(0, 1fr); gap: 6px; }
@@ -1283,6 +1361,11 @@ const STYLE = `
     .rename.rename-open input.name-input { flex: 1 1 100%; }
     .detail-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
     .detail-list dd { margin-bottom: 8px; }
+    .ann-item { flex-direction: column; align-items: stretch; }
+    .ann-item .btn { width: 100%; white-space: normal; }
+    .ann-form .form-actions .btn { flex: 1 1 100%; }
+    .ann-form .segmented { justify-self: stretch; }
+    .ann-form .choice { flex: 1 1 auto; justify-content: center; }
   }
 `;
 
@@ -1326,7 +1409,18 @@ class HomeKioskPanel extends BaseElement {
     this._pairTimer = null;
     this._pairBusy = false;
     this._toastTimer = null;
-    this._onVisibility = () => this._syncPairPolling();
+    this._annCard = null;
+    this._annTimer = null;
+    this._annSeq = 0;
+    this._annItems = [];
+    this._annLoadError = false;
+    this._annShown = false;
+    this._annScope = "all";
+    this._annTargets = new Set();
+    this._onVisibility = () => {
+      this._syncPairPolling();
+      this._syncAnnPolling();
+    };
     try {
       const saved = globalThis.sessionStorage && sessionStorage.getItem("home-kiosk-tab");
       if (saved && TABS.some(([id]) => id === saved)) this._tab = saved;
@@ -1374,11 +1468,13 @@ class HomeKioskPanel extends BaseElement {
       this._tabsObserver.observe(this._tabsEl);
     }
     this._syncPairPolling();
+    this._syncAnnPolling();
   }
 
   disconnectedCallback() {
     document.removeEventListener("visibilitychange", this._onVisibility);
     this._stopPairPolling();
+    this._stopAnnPolling();
     if (this._tabsObserver) {
       this._tabsObserver.disconnect();
       this._tabsObserver = null;
@@ -1655,6 +1751,7 @@ class HomeKioskPanel extends BaseElement {
     this._panelEl.setAttribute("aria-labelledby", `hk-tab-${this._tab}`);
     this._restoreFocus(focusKey);
     this._syncPairPolling();
+    this._syncAnnPolling();
   }
 
   /**
@@ -2046,13 +2143,242 @@ class HomeKioskPanel extends BaseElement {
         ),
       );
     }
+    // Displays come first; messages and pairing follow them.
     for (const d of devices) parts.push(this._renderDevice(d));
+    this._annShown = devices.length > 0;
+    if (this._annShown) parts.push(this._getAnnCard(devices));
     if (devices.length > 0) parts.push(h("div", { class: "pair-actions" }, toggle));
     // Always built, even while closed, so polling keeps the waiting list and banner current.
     const pairCard = this._getPairCard();
     if (this._pairOpen) parts.push(pairCard);
     this._updatePairBanner();
     return h("div", { class: "stack" }, ...parts);
+  }
+
+  /* ---------- Messages on the displays ---------- */
+
+  _syncAnnPolling() {
+    const visible = !document.hidden;
+    if (this.isConnected && this._hass && this._annShown && this._tab === "displays" && visible) {
+      if (!this._annTimer) {
+        this._annTimer = setInterval(() => this._refreshAnnouncements(), ANN_POLL_MS);
+        this._refreshAnnouncements();
+      }
+    } else {
+      this._stopAnnPolling();
+    }
+  }
+
+  _stopAnnPolling() {
+    if (this._annTimer) {
+      clearInterval(this._annTimer);
+      this._annTimer = null;
+    }
+  }
+
+  async _refreshAnnouncements() {
+    if (!this._hass || !this._annList) return;
+    // Only the newest request may update the list; an older answer arriving late is dropped.
+    const seq = ++this._annSeq;
+    try {
+      const res = await this._send({ type: "home_kiosk/announcements", api_version: API_VERSION });
+      if (seq !== this._annSeq) return;
+      this._annItems = Array.isArray(res && res.announcements) ? res.announcements : [];
+      this._annLoadError = false;
+    } catch (_err) {
+      if (seq !== this._annSeq) return;
+      this._annLoadError = true;
+    }
+    this._renderAnnList();
+  }
+
+  _annDisplayName(id) {
+    const d = ((this._snapshot && this._snapshot.devices) || []).find((x) => x.device_id === id);
+    return d ? d.name : "Removed display";
+  }
+
+  _renderAnnList() {
+    if (!this._annList) return;
+    const now = new Date();
+    const children = [];
+    if (this._annItems.length > 0) {
+      children.push(h("h3", { text: "Showing now" }));
+    }
+    for (const a of this._annItems) {
+      const targets = a.targets === "all"
+        ? "All displays"
+        : (Array.isArray(a.targets) ? a.targets : []).map((id) => this._annDisplayName(id)).join(", ");
+      const meta = [targets];
+      if (a.speak) meta.push("Spoken");
+      meta.push(a.expires_at ? `Ends in ${timeLeft(a.expires_at, now)}` : "Until cancelled");
+      const dismissed = Array.isArray(a.dismissed_by) ? a.dismissed_by : [];
+      const text = String(a.text);
+      children.push(
+        h("div", { class: "ann-item" },
+          h("div", null,
+            h("p", { class: "ann-text", text }),
+            h("p", { class: "ann-meta", text: meta.join(", ") }),
+            dismissed.length > 0
+              ? h("p", { class: "ann-meta", text: `Dismissed on: ${dismissed.map((id) => this._annDisplayName(id)).join(", ")}` })
+              : null,
+          ),
+          h("button", {
+            type: "button",
+            class: "btn quiet",
+            "aria-label": `Cancel message: ${text.slice(0, 40)}`,
+            dataset: { fk: `ann-cancel-${a.id}` },
+            onclick: (e) => this._cancelAnnouncement(a.id, e.currentTarget),
+          }, "Cancel"),
+        ),
+      );
+    }
+    if (this._annLoadError) children.push(h("p", { class: "hint", text: "Couldn't load messages." }));
+    const focusKey = this._focusKey();
+    this._annList.replaceChildren(...children);
+    this._annList.hidden = children.length === 0;
+    this._restoreFocus(focusKey);
+  }
+
+  async _cancelAnnouncement(id, button) {
+    button.disabled = true;
+    try {
+      await this._send({ type: "home_kiosk/announcement_cancel", api_version: API_VERSION, announcement_id: id });
+    } catch (err) {
+      if (!(err && err.code === "not_found")) {
+        this._setStatus(err && err.message ? err.message : "Cancelling failed.", true);
+      }
+    }
+    this._refreshAnnouncements();
+  }
+
+  _annErrorText(err) {
+    const code = err && err.code;
+    if (code === "limit_exceeded") return "20 messages are already showing. Cancel one first.";
+    if (code === "not_found") return "A chosen display is no longer connected.";
+    return err && err.message ? err.message : "Sending failed.";
+  }
+
+  _updateAnnTargets(devices) {
+    const ids = new Set(devices.map((d) => d.device_id));
+    for (const id of [...this._annTargets]) if (!ids.has(id)) this._annTargets.delete(id);
+    this._annTargetBox.hidden = this._annScope !== "choose";
+    this._annTargetBox.replaceChildren(
+      ...devices.map((d) => {
+        const cb = h("input", { type: "checkbox", checked: this._annTargets.has(d.device_id), dataset: { fk: `ann-target-${d.device_id}` } });
+        cb.addEventListener("change", () => {
+          if (cb.checked) this._annTargets.add(d.device_id);
+          else this._annTargets.delete(d.device_id);
+          this._annError.textContent = "";
+        });
+        return h("label", { class: "ann-check" }, cb, h("span", { text: d.name }));
+      }),
+    );
+  }
+
+  _getAnnCard(devices) {
+    if (!this._annCard) this._buildAnnCard();
+    this._updateAnnTargets(devices);
+    this._renderAnnList();
+    return this._annCard;
+  }
+
+  _buildAnnCard() {
+    const text = h("textarea", { maxLength: ANN_TEXT_MAX, rows: 2, id: "hk-ann-text", dataset: { fk: "ann-text" } });
+    const count = h("span", { class: "ann-count", "aria-hidden": "true", text: `0/${ANN_TEXT_MAX}` });
+    const error = h("p", { class: "ann-error", role: "alert" });
+    this._annError = error;
+    text.addEventListener("input", () => {
+      count.textContent = `${text.value.length}/${ANN_TEXT_MAX}`;
+      error.textContent = "";
+    });
+
+    const scope = h("fieldset", { class: "segmented", role: "radiogroup", "aria-label": "Displays" });
+    for (const [val, label] of [["all", "All displays"], ["choose", "Choose displays"]]) {
+      const radio = h("input", { type: "radio", name: "hk-ann-scope", value: val, checked: this._annScope === val, dataset: { fk: `ann-scope-${val}` } });
+      radio.addEventListener("change", () => {
+        if (!radio.checked) return;
+        this._annScope = val;
+        this._annTargetBox.hidden = val !== "choose";
+        error.textContent = "";
+      });
+      scope.appendChild(h("label", { class: "choice" }, radio, label));
+    }
+    this._annTargetBox = h("div", { class: "ann-targets", hidden: true });
+
+    const duration = h("select", { id: "hk-ann-duration", dataset: { fk: "ann-duration" } },
+      ...ANN_DURATIONS.map(([val, label]) => h("option", { value: val, selected: val === "1h", text: label })));
+    const speak = h("input", { type: "checkbox", id: "hk-ann-speak", dataset: { fk: "ann-speak" } });
+    const sendBtn = h("button", { type: "submit", class: "btn primary", dataset: { fk: "ann-send" } }, "Send");
+
+    const form = h("form", { class: "ann-form", "aria-label": "Send a message", noValidate: true },
+      h("div", { class: "field" },
+        h("label", { class: "label", for: "hk-ann-text", text: "Message" }),
+        text,
+        count,
+      ),
+      h("div", { class: "field" },
+        h("span", { class: "label", text: "Displays" }),
+        scope,
+        this._annTargetBox,
+      ),
+      h("div", { class: "ann-opts" },
+        h("div", { class: "field" },
+          h("label", { class: "label", for: "hk-ann-duration", text: "Duration" }),
+          duration,
+        ),
+        h("div", { class: "field" },
+          h("label", { class: "ann-check", for: "hk-ann-speak" }, speak, h("span", { text: "Also speak it" })),
+          h("span", { class: "note", text: "Displays read it aloud too." }),
+        ),
+      ),
+      error,
+      h("div", { class: "form-actions" }, sendBtn),
+    );
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = text.value.trim();
+      if (!body) {
+        error.textContent = "Write a message.";
+        text.focus();
+        return;
+      }
+      let targets = "all";
+      if (this._annScope === "choose") {
+        const devices = (this._snapshot && this._snapshot.devices) || [];
+        targets = devices.map((d) => d.device_id).filter((id) => this._annTargets.has(id));
+        if (targets.length === 0) {
+          error.textContent = "Choose at least one display.";
+          return;
+        }
+      }
+      error.textContent = "";
+      sendBtn.disabled = true;
+      try {
+        await this._send({
+          type: "home_kiosk/announce",
+          api_version: API_VERSION,
+          text: body,
+          targets,
+          speak: speak.checked,
+          duration_s: announcementDuration(duration.value, new Date()),
+        });
+        text.value = "";
+        count.textContent = `0/${ANN_TEXT_MAX}`;
+        this._setStatus("Message sent.", false);
+        this._refreshAnnouncements();
+      } catch (err) {
+        error.textContent = this._annErrorText(err);
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+
+    this._annList = h("div", { class: "ann-list", hidden: true });
+    this._annCard = h("section", { class: "section", "aria-labelledby": "hk-ann-title" },
+      h("div", { class: "section-head" }, h("h2", { id: "hk-ann-title", text: "Send a message" })),
+      form,
+      this._annList,
+    );
   }
 
   _renderPairToggle() {

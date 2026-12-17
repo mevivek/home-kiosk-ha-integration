@@ -13,6 +13,11 @@ This is the security boundary for the shared household data:
 - `rename_device`, `remove_device`, `set_writers` and `sync_status` are admin only.
 - `pair_pending`, `pair_approve` and `pair_cancel_all` (TV pairing) are admin
   only. Pairing codes are never listed, logged or echoed.
+- Announcements (`announce`, `announcement_cancel`, `announcements`) are for
+  writers and admins. A display gets its own through `snapshot` and
+  `subscribe` with its `device_id`, and `announcement_dismiss` hides one on
+  that display only; all three need the device's bound user or an admin.
+  Announcement text is never logged.
 - A user who is neither a writer nor an admin may register at most 3 devices.
 - A device's `owner_user_id` is shown to admins only (snapshot and events).
 - At most 3 subscriptions per connection. Unloading the entry ends them all
@@ -39,6 +44,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 
+from .announcements import AnnouncementError
 from .auth import is_writer
 from .const import (
     API_VERSION,
@@ -206,6 +212,29 @@ def _is_writer(connection: websocket_api.ActiveConnection, entry: ConfigEntry) -
     return is_writer(entry, connection.user)
 
 
+def _own_device(connection: websocket_api.ActiveConnection, store: KioskStore, raw_id: Any) -> str:
+    """A registered device id the caller acts for: its bound user, or an admin."""
+    device_id = validate_uuid4(raw_id)
+    device = store.get_device(device_id)
+    if device is None:
+        raise _Refused(ERR_NOT_FOUND)
+    user = connection.user
+    if not user.is_admin and (device.owner_user_id is None or device.owner_user_id != user.id):
+        raise _Refused(ERR_UNAUTHORIZED)
+    return device_id
+
+
+_ANNOUNCEMENT_ERRORS = {
+    "unknown_device": ERR_NOT_FOUND,
+    "not_found": ERR_NOT_FOUND,
+    "too_many_announcements": ERR_LIMIT_EXCEEDED,
+}
+
+
+def _announcement_refused(err: AnnouncementError) -> _Refused:
+    return _Refused(_ANNOUNCEMENT_ERRORS.get(err.code, ERR_INVALID_FORMAT))
+
+
 type _Handler = Callable[
     [HomeAssistant, websocket_api.ActiveConnection, int, dict[str, Any], ConfigEntry, KioskStore],
     Awaitable[None],
@@ -349,15 +378,40 @@ async def ws_device_details(hass, connection, msg_id, data, entry, store) -> Non
     connection.send_result(msg_id, {})
 
 
+@_command(
+    "home_kiosk/announcement_dismiss",
+    {
+        vol.Required("device_id"): _str_max(_ID_MAX),
+        # Not `id`: that is the WebSocket message's own id.
+        vol.Required("announcement_id"): _str_max(_ID_MAX),
+    },
+)
+async def ws_announcement_dismiss(hass, connection, msg_id, data, entry, store) -> None:
+    """Hide an announcement on one display: its bound user, or an admin."""
+    device_id = _own_device(connection, store, data["device_id"])
+    try:
+        store.announcements.dismiss(device_id, data["announcement_id"])
+    except AnnouncementError as err:
+        raise _announcement_refused(err) from None
+    connection.send_result(msg_id, {})
+
+
 # ---------------------------------------------------------------------- reading
 
 
-@_command("home_kiosk/snapshot", {})
+@_command("home_kiosk/snapshot", {vol.Optional("device_id"): _str_max(_ID_MAX)})
 async def ws_snapshot(hass, connection, msg_id, data, entry, store) -> None:
-    """Everything a client needs, tombstones included. Rejection counts are not here."""
+    """Everything a client needs, tombstones included. Rejection counts are not here.
+
+    With `device_id` (the caller's own display, or any for an admin) it also
+    carries `announcements` for that display.
+    """
+    device_id = _own_device(connection, store, data["device_id"]) if "device_id" in data else None
     snap = store.snapshot()
     admin = _is_admin(connection)
     snap["devices"] = [_device_view(d, admin) for d in snap["devices"]]
+    if device_id is not None:
+        snap["announcements"] = store.announcements.for_device(device_id)
     connection.send_result(msg_id, snap)
 
 
@@ -366,16 +420,22 @@ async def ws_snapshot(hass, connection, msg_id, data, entry, store) -> None:
     {
         vol.Required("after_revision"): _int_min(0),
         vol.Optional("epoch", default=None): _optional_str_max(EPOCH_MAX),
+        vol.Optional("device_id"): _str_max(_ID_MAX),
     },
 )
 async def ws_subscribe(hass, connection, msg_id, data, entry, store) -> None:
     """One replay event, then one event per new revision, until unsubscribed or closed.
+
+    With `device_id` (the caller's own display, or any for an admin), events
+    `{announcements: [...]}` also come: the display's whole current list, once
+    after the replay and again on every change. They carry no revision.
 
     Unloading the entry ends the subscription with `{resync: true, ended: true}`.
     """
     subs = hass.data.setdefault(DATA_SUBSCRIPTIONS, {}).setdefault(entry.entry_id, {})
     if sum(1 for conn, _ in subs.values() if conn is connection) >= MAX_SUBSCRIPTIONS_PER_CONNECTION:
         raise _Refused(ERR_LIMIT_EXCEEDED)
+    device_id = _own_device(connection, store, data["device_id"]) if "device_id" in data else None
     admin = _is_admin(connection)
     replay = store.changes_since(data["after_revision"], data["epoch"])
     sent = store.revision
@@ -391,14 +451,41 @@ async def ws_subscribe(hass, connection, msg_id, data, entry, store) -> None:
         changes = store.changes_since(sent, store.epoch)
         sent = store.revision
         connection.send_message(websocket_api.event_message(msg_id, event_for(changes)))
+        if remove_announcements is not None:
+            # A device change (removed, re-bound) may end this display's delivery.
+            send_announcements()
 
     remove_listener = store.async_add_listener(on_change)
+    remove_announcements: Callable[[], None] | None = None
+    last_announcements: list[dict[str, Any]] | None = None
+
+    @callback
+    def send_announcements() -> None:
+        nonlocal last_announcements, remove_announcements
+        device = store.get_device(device_id)
+        user = connection.user
+        still_allowed = device is not None and (
+            user.is_admin or (device.owner_user_id is not None and device.owner_user_id == user.id)
+        )
+        # A removed or re-bound display gets an empty list, then nothing more.
+        current = store.announcements.for_device(device_id) if still_allowed else []
+        if not still_allowed and remove_announcements is not None:
+            remove_announcements()
+            remove_announcements = None
+        if current != last_announcements:
+            last_announcements = current
+            connection.send_message(
+                websocket_api.event_message(msg_id, {"announcements": current})
+            )
+
     token = object()
 
     @callback
     def unsubscribe() -> None:
         # Home Assistant calls this on unsubscribe_events and on connection close.
         remove_listener()
+        if remove_announcements is not None:
+            remove_announcements()
         subs.pop(token, None)
 
     @callback
@@ -414,6 +501,9 @@ async def ws_subscribe(hass, connection, msg_id, data, entry, store) -> None:
     connection.subscriptions[msg_id] = unsubscribe
     connection.send_result(msg_id)
     connection.send_message(websocket_api.event_message(msg_id, event_for(replay)))
+    if device_id is not None:
+        remove_announcements = store.announcements.add_listener(send_announcements)
+        send_announcements()
 
 
 # ---------------------------------------------------------------------- shared writes
@@ -439,6 +529,53 @@ async def ws_publish_catalogue(hass, connection, msg_id, data, entry, store) -> 
     """Replace the festival and holiday catalogue (writers and admins)."""
     revision = await store.async_publish_catalogue(data["items"])
     connection.send_result(msg_id, {"revision": revision})
+
+
+@_command(
+    "home_kiosk/announce",
+    {
+        # Checked by the board; any bad value is invalid_format.
+        vol.Required("text"): object,
+        vol.Required("targets"): object,
+        vol.Optional("speak", default=False): object,
+        vol.Optional("duration_s", default=None): object,
+    },
+    writer=True,
+)
+async def ws_announce(hass, connection, msg_id, data, entry, store) -> None:
+    """Send a message to displays (writers and admins). The text is never logged."""
+    try:
+        announcement_id = store.announcements.announce(
+            data["text"],
+            data["targets"],
+            data["speak"],
+            data["duration_s"],
+            user_id=connection.user.id,
+            known_devices=(d.device_id for d in store.devices),
+        )
+    except AnnouncementError as err:
+        raise _announcement_refused(err) from None
+    connection.send_result(msg_id, {"id": announcement_id})
+
+
+@_command(
+    "home_kiosk/announcement_cancel",
+    {vol.Required("announcement_id"): _str_max(_ID_MAX)},
+    writer=True,
+)
+async def ws_announcement_cancel(hass, connection, msg_id, data, entry, store) -> None:
+    """End an announcement now (writers and admins)."""
+    try:
+        store.announcements.cancel(data["announcement_id"])
+    except AnnouncementError as err:
+        raise _announcement_refused(err) from None
+    connection.send_result(msg_id, {})
+
+
+@_command("home_kiosk/announcements", {}, writer=True)
+async def ws_announcements(hass, connection, msg_id, data, entry, store) -> None:
+    """Every active announcement, with targets and dismissals (writers and admins)."""
+    connection.send_result(msg_id, {"announcements": store.announcements.overview()})
 
 
 # ---------------------------------------------------------------------- admin only
@@ -569,6 +706,10 @@ _COMMANDS = (
     ws_register,
     ws_device_settings,
     ws_device_details,
+    ws_announcement_dismiss,
+    ws_announce,
+    ws_announcement_cancel,
+    ws_announcements,
     ws_snapshot,
     ws_subscribe,
     ws_apply,

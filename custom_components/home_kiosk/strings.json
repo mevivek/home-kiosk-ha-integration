@@ -180,6 +180,28 @@
           "description": "The id returned when the date was added."
         }
       }
+    },
+    "announce": {
+      "name": "Send a message to displays",
+      "description": "Shows a short message on Home Kiosk displays and can also speak it. Only administrators and users allowed to edit Home Kiosk may call it; automations may too.",
+      "fields": {
+        "text": {
+          "name": "Message",
+          "description": "Plain text, 1-200 characters."
+        },
+        "targets": {
+          "name": "Displays",
+          "description": "Which displays show it. Leave empty for all displays."
+        },
+        "speak": {
+          "name": "Also speak it",
+          "description": "Displays read the message aloud as well as showing it."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long it shows, up to 30 days. Leave empty to show it until it is cancelled."
+        }
+      }
     }
   }
 }

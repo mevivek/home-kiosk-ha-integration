@@ -57,7 +57,15 @@ DEVICE_DETAIL_OS_API_MAX: Final = 1000
 FEATURE_DEVICE_DETAILS: Final = "device_details"
 # Catalogue items may carry `art` (see ART_KINDS).
 FEATURE_ART_KINDS: Final = "art_kinds"
-SERVER_FEATURES: Final = (FEATURE_DEVICE_DETAILS, FEATURE_ART_KINDS)
+# Announcements: snapshot/subscribe take `device_id` and carry `announcements`.
+FEATURE_ANNOUNCEMENTS: Final = "announcements"
+SERVER_FEATURES: Final = (FEATURE_DEVICE_DETAILS, FEATURE_ART_KINDS, FEATURE_ANNOUNCEMENTS)
+
+# Announcements: short messages from Home Assistant to displays.
+ANNOUNCE_TEXT_MAX: Final = 200
+MAX_ANNOUNCEMENTS: Final = 20
+ANNOUNCE_DURATION_MAX_S: Final = 30 * 24 * 3600
+ANNOUNCE_TARGETS_ALL: Final = "all"
 YEAR_MIN: Final = 1900
 YEAR_MAX: Final = 2100
 
@@ -184,6 +192,7 @@ HA_UI_USER: Final = "ha_ui"
 SERVICE_ADD_DATE: Final = "add_family_date"
 SERVICE_UPDATE_DATE: Final = "update_family_date"
 SERVICE_DELETE_DATE: Final = "delete_family_date"
+SERVICE_ANNOUNCE: Final = "announce"
 PANEL_URL_PATH: Final = "home-kiosk"
 PANEL_COMPONENT: Final = "home-kiosk-panel"
 PANEL_STATIC_URL: Final = "/home_kiosk_static/home-kiosk-panel.js"

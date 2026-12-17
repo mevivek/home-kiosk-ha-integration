@@ -85,3 +85,27 @@ delete_family_date:
       required: true
       selector:
         text:
+announce:
+  fields:
+    text:
+      required: true
+      selector:
+        text:
+          multiline: true
+    targets:
+      required: false
+      selector:
+        device:
+          multiple: true
+          filter:
+            integration: home_kiosk
+    speak:
+      required: false
+      default: false
+      selector:
+        boolean:
+    duration:
+      required: false
+      selector:
+        duration:
+          enable_day: true

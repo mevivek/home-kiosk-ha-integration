@@ -41,13 +41,17 @@ Every command except the admin-only ones carries `api_version: 1`. Any other ver
 
 | Command | Fields | Result | Who |
 |---|---|---|---|
-| `home_kiosk/register` | `device_id` (uuid4), `kind` (`kiosk`/`tv`), `app_version` | `api_version, device_id, name, settings, features` (optional server abilities: `device_details`, `art_kinds`; older servers send none) | any user (non-writers capped at 3 devices) |
-| `home_kiosk/snapshot` | | `api_version, epoch, revision, family_dates` (tombstones included), `catalogue, toggles, diet, devices` | any user |
-| `home_kiosk/subscribe` | `after_revision`, `epoch` | one replay event `{revision, changes}` or `{resync: true}`, then one event per revision | any user; at most 3 per connection |
+| `home_kiosk/register` | `device_id` (uuid4), `kind` (`kiosk`/`tv`), `app_version` | `api_version, device_id, name, settings, features` (optional server abilities: `device_details`, `art_kinds`, `announcements`; older servers send none) | any user (non-writers capped at 3 devices) |
+| `home_kiosk/snapshot` | optional `device_id` (the caller's own display; any for an admin) | `api_version, epoch, revision, family_dates` (tombstones included), `catalogue, toggles, diet, devices` | any user |
+| `home_kiosk/subscribe` | `after_revision`, `epoch`, optional `device_id` | one replay event `{revision, changes}` or `{resync: true}`, then one event per revision | any user; at most 3 per connection |
 | `home_kiosk/apply` | `edits` (at most 100) | `revision, rejected` | writers and admins |
 | `home_kiosk/publish_catalogue` | `items` (at most 300): `id, kind, label_en, label_hi, default_on`, and optional `art` (`scene`, `sparkle` or `none`; send it only when `features` lists `art_kinds`; an unknown value is dropped) | `revision` | writers and admins |
 | `home_kiosk/device_settings` | `device_id, settings` | `revision` | the device's bound user, or an admin |
 | `home_kiosk/device_details` | `device_id`, optional `manufacturer`, `model`, `os` (each 1-40 characters), `os_api` (1-1000) | `{}`. Invalid values and unknown fields are dropped, not refused; errors `not_found`, `unauthorized` | the device's bound user, or an admin |
+| `home_kiosk/announce` | `text` (1-200 characters), `targets` (`"all"` or device ids), `speak`, `duration_s` (1 s to 30 days, or null until cancelled) | `id`; errors `not_found` (unknown display), `limit_exceeded` (20 active) | writers and admins |
+| `home_kiosk/announcement_cancel` | `announcement_id` | `{}` | writers and admins |
+| `home_kiosk/announcements` | | `announcements` (active, with `targets` and `dismissed_by`) | writers and admins |
+| `home_kiosk/announcement_dismiss` | `device_id, announcement_id` | `{}`; hides it on that display only | the device's bound user, or an admin |
 | `home_kiosk/rename_device` | `device_id, name` | `revision` | admin |
 | `home_kiosk/remove_device` | `device_id` | `revision` | admin |
 | `home_kiosk/set_writers` | `user_ids` | `user_ids` | admin |
@@ -58,6 +62,8 @@ Every command except the admin-only ones carries `api_version: 1`. Any other ver
 | `home_kiosk/pair_cancel_all` | | | admin |
 
 Errors: `api_version_mismatch`, `unauthorized`, `invalid_format`, `not_found`, `limit_exceeded`, and `tv_user_not_allowed` from `set_writers` (the `Home Kiosk TV` user can never be a writer). Error messages are fixed and never repeat what was sent.
+
+With `device_id`, `snapshot` also returns `announcements` (`id, text, speak, created_at, expires_at`, those aimed at that display and not dismissed there) and `subscribe` also sends `{announcements: [...]}` events: the display's full list once after the replay and again whenever it changes. These events carry no revision, and announcements never change the revision or epoch.
 
 When the integration is unloaded or reloaded, every subscription receives `{resync: true, ended: true}` and closes. After `{resync: true}`, take a fresh `snapshot` and pass its `epoch` and `revision` when resubscribing.
 
@@ -114,9 +120,13 @@ Services:
 
 The pairing endpoint is the only unauthenticated route and answers only local-network clients. Do not expose Home Assistant's `/api/home_kiosk/pair` path to the internet through a reverse proxy or tunnel. Everything else requires a signed-in Home Assistant user.
 
+## Messages to displays
+
+Send a short message to the displays from the **Displays** tab (**Send a message**) or with the `home_kiosk.announce` action in an automation: text (1-200 characters), which displays (all, or chosen ones), how long it shows (up to 30 days, or until cancelled), and whether displays also speak it. Only administrators, users allowed to edit Home Kiosk and automations may send. A display can dismiss a message for itself. At most 20 messages are active at once.
+
 ## Privacy
 
-All family dates, catalogue items, toggles, diet settings, and device records stay locally in Home Assistant's `.storage/home_kiosk` store. Logs contain IDs and counts only. Device details are only what a display reports about itself (manufacturer, model, OS and API level); serial numbers, IMEI, MAC and IP addresses are never stored. Diagnostics include those details and app versions, never device ids or names.
+All family dates, catalogue items, toggles, diet settings, and device records stay locally in Home Assistant's `.storage/home_kiosk` store. Logs contain IDs and counts only; message text is never logged and diagnostics show only how many messages are active. Device details are only what a display reports about itself (manufacturer, model, OS and API level); serial numbers, IMEI, MAC and IP addresses are never stored. Diagnostics include those details and app versions, never device ids or names.
 
 ## Development
 

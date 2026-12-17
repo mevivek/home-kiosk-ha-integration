@@ -163,3 +163,56 @@ async def test_non_writer_may_update_and_delete_through_calendar_ui(hass, env, h
     resp = await client.receive_json(timeout=10)
     assert resp["success"] is True, resp
     assert not _live(env.store)
+
+
+async def test_announce_action(hass, env):
+    from homeassistant.helpers import device_registry as dr
+
+    kiosk_id, tv_id = new_id(), new_id()
+    await env.store.async_register(kiosk_id, "kiosk", "1.0", user_id="u1")
+    await env.store.async_register(tv_id, "tv", "1.0", user_id="u2")
+    await hass.async_block_till_done()
+    dev_reg = dr.async_get(hass)
+    ha_kiosk = dev_reg.async_get_device_by_identifier((DOMAIN, kiosk_id), env.entry.entry_id)
+    ha_hub = dev_reg.async_get_device_by_identifier((DOMAIN, env.entry.entry_id), env.entry.entry_id)
+
+    # An automation (no user), to one display, spoken, for 1 hour 30 minutes.
+    result = await _call(
+        hass,
+        "announce",
+        {"text": "Bins go out tonight", "targets": [ha_kiosk.id], "speak": True, "duration": {"hours": 1, "minutes": 30}},
+        return_response=True,
+    )
+    [ann] = env.store.announcements.overview()
+    assert result == {"id": ann["id"]}
+    assert ann["targets"] == [kiosk_id] and ann["speak"] is True and ann["expires_at"] is not None
+    assert env.store.announcements.for_device(tv_id) == []
+
+    # A writer, to all displays (no targets), until cancelled.
+    await _call(hass, "announce", {"text": "Hello"}, user=env.writer)
+    latest = env.store.announcements.overview()[-1]
+    assert latest["targets"] == "all" and latest["expires_at"] is None and latest["speak"] is False
+
+    # A plain user may not; bad text, the hub device and a bad duration are refused.
+    with pytest.raises(HomeAssistantError, match="Only an administrator"):
+        await _call(hass, "announce", {"text": "Hi"}, user=env.reader)
+    with pytest.raises(HomeAssistantError, match="not valid"):
+        await _call(hass, "announce", {"text": "x" * 201})
+    with pytest.raises(HomeAssistantError, match="not a Home Kiosk display"):
+        await _call(hass, "announce", {"text": "Hi", "targets": [ha_hub.id]})
+    with pytest.raises(HomeAssistantError, match="not a Home Kiosk display"):
+        await _call(hass, "announce", {"text": "Hi", "targets": ["missing-device"]})
+    with pytest.raises(HomeAssistantError, match="not valid"):
+        await _call(hass, "announce", {"text": "Hi", "duration": {"days": 31}})
+    with pytest.raises(HomeAssistantError, match="not valid"):
+        await _call(hass, "announce", {"text": "Hi", "duration": {"weeks": 1}})
+    assert len(env.store.announcements.overview()) == 2
+
+    # Durations: NaN, infinity, negative and under a second are refused with
+    # the fixed message; empty or zero means until cancelled.
+    for bad in (float("nan"), float("inf"), -5, 0.5, {"milliseconds": 500}, {"hours": float("nan")}, {"days": 1e308, "hours": 1e308}, {"minutes": -1}, True):
+        with pytest.raises(HomeAssistantError, match="not valid"):
+            await _call(hass, "announce", {"text": "Hi", "duration": bad})
+    for forever in ({}, 0, {"hours": 0, "minutes": 0}):
+        await _call(hass, "announce", {"text": "Forever", "duration": forever})
+        assert env.store.announcements.overview()[-1]["expires_at"] is None

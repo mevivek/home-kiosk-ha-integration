@@ -280,3 +280,31 @@ def test_catalogue_item_art_kind_optional_and_unknown_dropped():
     # Other unknown keys are still refused.
     with pytest.raises(vol.Invalid):
         models.validate_catalogue_item({**base, "colour": "red"})
+
+
+def test_announcement_text_cleaning():
+    assert models.clean_announcement_text("  Dinner is ready  ") == "Dinner is ready"
+    # Line breaks and tabs become spaces; other control and format characters go.
+    assert models.clean_announcement_text("Dinner\nis\tready") == "Dinner is ready"
+    assert models.clean_announcement_text("Din\x00ner‮!") == "Dinner!"
+    # ZWJ/ZWNJ stay (Devanagari spelling needs them).
+    assert models.clean_announcement_text("क्‍ष") == "क्‍ष"
+    assert models.clean_announcement_text("a" * 200) == "a" * 200
+    for bad in ("", "   ", "\x00\n", "a" * 201, None, 5, ["hi"]):
+        with pytest.raises(vol.Invalid):
+            models.clean_announcement_text(bad)
+
+
+def test_announcement_targets_and_duration():
+    ids = ["0f8fad5b-d9cb-469f-a165-70867728950e", "7c9e6679-7425-40de-944b-e07fc1f90ae7"]
+    assert models.validate_announce_targets("all") == "all"
+    assert models.validate_announce_targets(ids) == ids
+    for bad in ([], [ids[0], ids[0]], ["not-a-uuid"], "ALL", None, ids[0], [ids[0]] * 21):
+        with pytest.raises(vol.Invalid):
+            models.validate_announce_targets(bad)
+    assert models.validate_announce_duration(None) is None
+    assert models.validate_announce_duration(1) == 1
+    assert models.validate_announce_duration(30 * 86400) == 30 * 86400
+    for bad in (0, -5, 30 * 86400 + 1, True, 1.5, "60"):
+        with pytest.raises(vol.Invalid):
+            models.validate_announce_duration(bad)
