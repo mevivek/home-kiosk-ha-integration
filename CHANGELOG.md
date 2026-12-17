@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Redesigned admin sidebar panel: a **Coming up** strip of the next family dates, tabs for Family dates, Displays, Festivals and Household, inline add and edit, switches and choices instead of raw checkboxes, TV background previews, weather entity suggestions, and clear loading, empty, error and success states. Uses Home Assistant theme colours (light and dark) with the kiosk's marigold accent, and system fonts only.
 - On phones the panel has a menu button that opens the Home Assistant sidebar.
