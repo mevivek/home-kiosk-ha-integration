@@ -31,7 +31,12 @@ async def test_diagnostics_has_counts_no_names(hass):
     )
     result = await store.async_apply([{"op": "delete_date", "id": doomed}], user_id="u-1")
     assert result.rejected == []
-    await store.async_register(new_id(), "kiosk", "1.0.0")
+    kiosk_id = new_id()
+    await store.async_register(kiosk_id, "kiosk", "1.0.0")
+    await store.async_rename_device(kiosk_id, "Pantry")
+    await store.async_set_device_details(
+        kiosk_id, {"manufacturer": "Acme", "model": "Tab 10", "os": "Android 16", "os_api": 36}
+    )
 
     out = await async_get_config_entry_diagnostics(hass, entry)
     text = json.dumps(out, default=str)
@@ -45,6 +50,19 @@ async def test_diagnostics_has_counts_no_names(hass):
     assert out["counts"]["devices"] == 1
     assert "Ravi" not in text
     assert out["writer_count"] == 1
+    # Device details are included; the device's id and name are not.
+    assert out["devices"] == [
+        {
+            "kind": "kiosk",
+            "app_version": "1.0.0",
+            "manufacturer": "Acme",
+            "model": "Tab 10",
+            "os": "Android 16",
+            "os_api": 36,
+        }
+    ]
+    assert kiosk_id not in text
+    assert "Pantry" not in text
 
 
 async def test_diagnostics_when_not_loaded(hass):

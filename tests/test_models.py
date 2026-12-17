@@ -212,3 +212,58 @@ def test_unknown_field_reason():
     with pytest.raises(vol.Invalid) as err:
         models.validate_family_date(date_item(colour="red"))
     assert str(err.value) == "unknown_field"
+
+
+def test_clean_device_details_keeps_valid_and_drops_the_rest():
+    assert models.clean_device_details(
+        {"manufacturer": "  Acme ", "model": "Tab 10", "os": "Android 16", "os_api": 36}
+    ) == {"manufacturer": "Acme", "model": "Tab 10", "os": "Android 16", "os_api": 36}
+    # Bad values and unknown keys are dropped one by one, never refused.
+    assert models.clean_device_details(
+        {
+            "manufacturer": "",
+            "model": "M" * 41,
+            "os": "Android\n16",
+            "os_api": True,
+            "serial": "ABC123",
+            "ip": "192.0.2.1",
+        }
+    ) == {}
+    assert models.clean_device_details({"model": "M" * 40})["model"] == "M" * 40
+    assert models.clean_device_details({"os": "   "}) == {}
+    assert models.clean_device_details({"os": "Android‮16"}) == {}
+    for bad_api in (0, 1001, "36", 36.0, None, -1):
+        assert models.clean_device_details({"os_api": bad_api}) == {}
+    assert models.clean_device_details({"os_api": 1}) == {"os_api": 1}
+    assert models.clean_device_details({"os_api": 1000}) == {"os_api": 1000}
+    for not_a_mapping in (None, [], "Acme", 5):
+        assert models.clean_device_details(not_a_mapping) == {}
+
+
+def test_device_details_and_registered_at_in_as_dict():
+    device = models.Device(
+        device_id="d",
+        kind="kiosk",
+        name="Kiosk",
+        settings={},
+        last_seen=None,
+        app_version=None,
+    )
+    out = device.as_dict()
+    assert out["details"] == {}
+    assert out["registered_at"] is None
+    # Stored details are cleaned again when a device is built.
+    device = models.Device(
+        device_id="d",
+        kind="tv",
+        name="TV",
+        settings={},
+        last_seen=None,
+        app_version=None,
+        details={"model": "Box", "serial": "X"},
+        registered_at="2026-12-17T10:00:00+00:00",
+    )
+    assert device.as_dict()["details"] == {"model": "Box"}
+    assert device.as_dict()["registered_at"] == "2026-12-17T10:00:00+00:00"
+    with pytest.raises(TypeError):
+        device.details["model"] = "Other"  # type: ignore[index]

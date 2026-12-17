@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (device details)
+
+- Displays can report facts about themselves with the new `home_kiosk/device_details` command: `manufacturer`, `model`, `os` (1-40 characters each) and `os_api` (1-1000). Only the device's bound user or an admin may send it; others get `unauthorized`, and an unknown device gets `not_found`. Invalid values and unknown fields are dropped, not refused, and the answer is `{}`.
+- The `home_kiosk/register` result lists `features` (now `["device_details"]`), so an app sends details only to a server that understands them. Older servers send no `features`.
+- Device records in `snapshot` and `subscribe` gain `details` and `registered_at` (null for displays registered before this release). Both are additive, so `API_VERSION` stays `1`.
+- The Home Assistant device uses the reported manufacturer and model, shows the OS as its hardware version and keeps the app version as its software version.
+- Each display card in the panel has a collapsed **Device details** section: manufacturer, model, OS, app version, the last 4 characters of the device ID, first registered and last seen, with "Not reported" for anything an app did not send.
+- Diagnostics list each display's kind, app version and details, never its id or name.
+- Loading the store now ignores device keys it does not know, so a later release's additions never stop it from loading. Note: 0.4.1 and earlier load devices strictly and cannot read the new `details` and `registered_at` keys, so going back to them after this release is not supported.
+
 ## Unreleased (0.4.1)
 
 - Removed the kiosk `photo_interval` setting: the kiosk app no longer shows photos. Its `select` entity is removed from the entity registry on setup, so existing installs lose the stale entity. Stored values are dropped on load without error. Older kiosk builds that still send `photo_interval` in `home_kiosk/device_settings` are accepted and the key is ignored, so `API_VERSION` stays `1`. TVs still refuse it.

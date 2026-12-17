@@ -1,4 +1,7 @@
-"""Diagnostics: counts and versions only. No names, dates or user ids."""
+"""Diagnostics: counts, versions and device details only.
+
+No names, dates, device ids or user ids.
+"""
 
 from __future__ import annotations
 
@@ -30,4 +33,19 @@ async def async_get_config_entry_diagnostics(
             "devices": len(store.devices),
             "refused_edits": sum(store.rejection_counts.values()),
         },
+        # What each display reported about itself; never its id or name.
+        "devices": sorted(
+            (
+                {
+                    "kind": device.kind,
+                    "app_version": device.app_version,
+                    "manufacturer": device.details.get("manufacturer"),
+                    "model": device.details.get("model"),
+                    "os": device.details.get("os"),
+                    "os_api": device.details.get("os_api"),
+                }
+                for device in store.devices
+            ),
+            key=lambda item: (item["kind"], str(item["model"]), str(item["app_version"])),
+        ),
     }

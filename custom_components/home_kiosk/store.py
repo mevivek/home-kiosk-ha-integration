@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 import copy
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 import logging
 import secrets
@@ -59,6 +59,7 @@ from .const import (
 from .models import (
     Device,
     FamilyDate,
+    clean_device_details,
     default_settings,
     normalize_settings,
     validate_app_version,
@@ -72,6 +73,8 @@ from .models import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_DEVICE_FIELDS = frozenset(f.name for f in fields(Device))
 
 
 class KioskStoreError(HomeAssistantError):
@@ -148,7 +151,9 @@ class KioskStore:
             )
             self._devices = {}
             for item in saved.get("devices", []):
-                device = Device(**item)
+                # Keys a newer release saved are ignored, so going back a
+                # version never stops the store from loading.
+                device = Device(**{k: v for k, v in item.items() if k in _DEVICE_FIELDS})
                 self._devices[device.device_id] = replace(
                     device, settings=normalize_settings(device.kind, device.settings)
                 )
@@ -490,6 +495,7 @@ class KioskStore:
                 last_seen=now,
                 app_version=app_version,
                 owner_user_id=user_id,
+                registered_at=now,
             )
             _LOGGER.debug("Registered new %s device %s", kind, device_id)
         self._devices[device_id] = device
@@ -522,6 +528,21 @@ class KioskStore:
         if not clean:
             return self._revision
         updated = replace(device, settings={**device.settings, **clean})
+        self._devices[device_id] = updated
+        return self._commit([{"type": "device", "device": updated.as_dict()}])
+
+    async def async_set_device_details(self, device_id: str, details: dict) -> int:
+        """Record what a display reports about itself (manufacturer, model, os, os_api).
+
+        Invalid values are dropped, never refused. Valid ones replace the stored
+        value of the same key; keys not sent keep their stored value. Unchanged
+        details are not a new revision.
+        """
+        device = self._device(device_id)
+        merged = {**device.details, **clean_device_details(details)}
+        if merged == dict(device.details):
+            return self._revision
+        updated = replace(device, details=merged)
         self._devices[device_id] = updated
         return self._commit([{"type": "device", "device": updated.as_dict()}])
 
@@ -598,6 +619,7 @@ class KioskStore:
                 last_seen=now,
                 app_version=None,
                 owner_user_id=user_id,
+                registered_at=now,
             )
             _LOGGER.debug("Paired new tv device %s", device_id)
         self._devices[device_id] = device

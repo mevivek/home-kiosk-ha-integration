@@ -784,3 +784,115 @@ async def test_load_drops_stored_photo_interval(hass, hass_storage):
     }
     # The kiosk drops its stored photo interval too and keeps the defaults.
     assert dict(store.get_device(kiosk_id).settings) == dict(const.KIOSK_DEFAULTS)
+
+
+async def test_register_records_first_registration_time(hass, freezer):
+    freezer.move_to("2026-12-17 10:00:00+00:00")
+    store = await _store(hass)
+    kiosk_id = new_id()
+    device = await store.async_register(kiosk_id, "kiosk", "1.0", user_id="u1")
+    assert device.registered_at == "2026-12-17T10:00:00+00:00"
+    assert device.details == {}
+    # A later register is a heartbeat: the first registration time stays.
+    freezer.move_to("2026-12-18 09:00:00+00:00")
+    device = await store.async_register(kiosk_id, "kiosk", "1.1", user_id="u1")
+    assert device.registered_at == "2026-12-17T10:00:00+00:00"
+
+
+async def test_load_keeps_devices_saved_without_details(hass, hass_storage):
+    kiosk_id = new_id()
+    hass_storage[const.STORAGE_KEY] = {
+        "version": const.STORAGE_VERSION,
+        "key": const.STORAGE_KEY,
+        "data": {
+            "revision": 2,
+            "devices": [
+                {
+                    "device_id": kiosk_id,
+                    "kind": "kiosk",
+                    "name": "Kiosk",
+                    "settings": {},
+                    "last_seen": None,
+                    "app_version": "1.0",
+                    "owner_user_id": "u1",
+                }
+            ],
+        },
+    }
+    store = await _store(hass)
+    device = store.get_device(kiosk_id)
+    assert device.details == {}
+    assert device.registered_at is None
+
+
+async def test_set_device_details_merges_drops_invalid_and_skips_no_change(hass):
+    store = await _store(hass)
+    kiosk_id = new_id()
+    await store.async_register(kiosk_id, "kiosk", "1.0", user_id="u1")
+    rev = store.revision
+
+    new_rev = await store.async_set_device_details(
+        kiosk_id, {"manufacturer": "Acme", "model": "Tab 10", "os": "Android 16", "os_api": 36}
+    )
+    assert new_rev == rev + 1
+    assert dict(store.get_device(kiosk_id).details) == {
+        "manufacturer": "Acme",
+        "model": "Tab 10",
+        "os": "Android 16",
+        "os_api": 36,
+    }
+
+    # Same details again: no new revision.
+    assert await store.async_set_device_details(
+        kiosk_id, {"manufacturer": "Acme", "model": "Tab 10"}
+    ) == rev + 1
+
+    # A valid new value replaces its key; an invalid one is dropped and the
+    # stored value of that key stays.
+    await store.async_set_device_details(kiosk_id, {"os": "Android 17", "model": "", "os_api": "x"})
+    assert dict(store.get_device(kiosk_id).details) == {
+        "manufacturer": "Acme",
+        "model": "Tab 10",
+        "os": "Android 17",
+        "os_api": 36,
+    }
+
+    with pytest.raises(KioskStoreError):
+        await store.async_set_device_details(new_id(), {"model": "Tab"})
+
+
+async def test_paired_tv_records_first_registration_time(hass, freezer):
+    freezer.move_to("2026-12-17 10:00:00+00:00")
+    store = await _store(hass)
+    tv_id = new_id()
+    device = await store.async_add_paired_device(tv_id, "Den", user_id="tv-user")
+    assert device.registered_at == "2026-12-17T10:00:00+00:00"
+    # Registering afterwards keeps it.
+    freezer.move_to("2026-12-18 10:00:00+00:00")
+    device = await store.async_register(tv_id, "tv", "1.0", user_id="tv-user")
+    assert device.registered_at == "2026-12-17T10:00:00+00:00"
+
+
+async def test_load_ignores_device_keys_from_a_newer_release(hass, hass_storage):
+    kiosk_id = new_id()
+    hass_storage[const.STORAGE_KEY] = {
+        "version": const.STORAGE_VERSION,
+        "key": const.STORAGE_KEY,
+        "data": {
+            "revision": 2,
+            "devices": [
+                {
+                    "device_id": kiosk_id,
+                    "kind": "kiosk",
+                    "name": "Kiosk",
+                    "settings": {},
+                    "last_seen": None,
+                    "app_version": "1.0",
+                    "owner_user_id": "u1",
+                    "something_newer": {"x": 1},
+                }
+            ],
+        },
+    }
+    store = await _store(hass)
+    assert store.get_device(kiosk_id).name == "Kiosk"

@@ -26,6 +26,10 @@ from .const import (
     DATE_KINDS,
     DEVICE_KIND_KIOSK,
     DEVICE_KIND_TV,
+    DEVICE_DETAIL_OS_API_MAX,
+    DEVICE_DETAIL_OS_API_MIN,
+    DEVICE_DETAIL_TEXT_KEYS,
+    DEVICE_DETAIL_TEXT_MAX,
     DEVICE_KINDS,
     DEVICE_NAME_MAX,
     KIOSK_DEFAULTS,
@@ -87,10 +91,19 @@ class Device:
     # user (or an admin, for settings) may act for the device. None for a
     # device saved before bindings existed: the next register claims it.
     owner_user_id: str | None = None
+    # What the display reports about itself (manufacturer, model, os, os_api).
+    # Empty for apps that do not send it.
+    details: Mapping[str, Any] = MappingProxyType({})
+    # When this device id was first registered; None for devices saved before
+    # this was recorded.
+    registered_at: str | None = None
 
     def __post_init__(self) -> None:
         # Read-only, so a Device handed out can never change the store behind its back.
         object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
+        object.__setattr__(
+            self, "details", MappingProxyType(clean_device_details(self.details or {}))
+        )
 
     def as_dict(self) -> dict[str, Any]:
         """Plain dict for storage and the API (settings copied)."""
@@ -102,6 +115,8 @@ class Device:
             "last_seen": self.last_seen,
             "app_version": self.app_version,
             "owner_user_id": self.owner_user_id,
+            "details": dict(self.details),
+            "registered_at": self.registered_at,
         }
 
 
@@ -264,6 +279,33 @@ def validate_family_date(data: dict) -> FamilyDate:
 def validate_device_name(value: Any) -> str:
     """A device name: 1-40 characters, no control characters."""
     return _text(DEVICE_NAME_MAX, "invalid_name")(value)
+
+
+def clean_device_details(data: Mapping[str, Any]) -> dict[str, Any]:
+    """The valid device details in `data`; anything else is dropped, never refused.
+
+    Text fields are trimmed, 1-40 characters, with no control, format or
+    separator characters. `os_api` is an int (not a bool) from 1 to 1000.
+    Unknown keys are dropped.
+    """
+    if not isinstance(data, Mapping):
+        return {}
+    clean: dict[str, Any] = {}
+    for key in DEVICE_DETAIL_TEXT_KEYS:
+        value = data.get(key)
+        if not isinstance(value, str):
+            continue
+        value = value.strip()
+        if 1 <= len(value) <= DEVICE_DETAIL_TEXT_MAX and not any(_bad_char(ch) for ch in value):
+            clean[key] = value
+    os_api = data.get("os_api")
+    if (
+        isinstance(os_api, int)
+        and not isinstance(os_api, bool)
+        and DEVICE_DETAIL_OS_API_MIN <= os_api <= DEVICE_DETAIL_OS_API_MAX
+    ):
+        clean["os_api"] = os_api
+    return clean
 
 
 def validate_device_kind(value: Any) -> str:
