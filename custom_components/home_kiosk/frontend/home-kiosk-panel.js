@@ -1229,7 +1229,8 @@ class HomeKioskPanel extends BaseElement {
     this._renderState();
   }
 
-  _setStatus(text, isError = false) {
+  /** Errors and sticky notices stay until dismissed; other messages show as a toast for a few seconds. */
+  _setStatus(text, isError = false, sticky = false) {
     this._statusText = text;
     this._statusError = isError;
     if (!this._banner) return;
@@ -1243,7 +1244,7 @@ class HomeKioskPanel extends BaseElement {
       this._toast.replaceChildren();
       return;
     }
-    if (isError) {
+    if (isError || sticky) {
       this._toast.replaceChildren();
       const dismiss = h("button", {
         type: "button",
@@ -1251,8 +1252,9 @@ class HomeKioskPanel extends BaseElement {
         "aria-label": "Dismiss",
         onclick: () => this._setStatus(""),
       }, icon("close"));
-      this._banner.className = "alert";
-      this._banner.replaceChildren(icon("alert"), h("div", { class: "msg", text }), dismiss);
+      this._banner.className = isError ? "alert" : "alert info";
+      this._banner.setAttribute("role", isError ? "alert" : "status");
+      this._banner.replaceChildren(icon(isError ? "alert" : "refresh"), h("div", { class: "msg", text }), dismiss);
       this._banner.hidden = false;
     } else {
       this._banner.hidden = true;
@@ -1336,7 +1338,6 @@ class HomeKioskPanel extends BaseElement {
     this._snapshot = snap;
     this._rejections = (status && status.rejections) || {};
     this._writerIds = new Set((writers && writers.user_ids) || []);
-    this._writerDraft = null;
     this._tvUserId = (writers && typeof writers.tv_user_id === "string") ? writers.tv_user_id : null;
     this._users = Array.isArray(users) ? users : [];
     this._renderState();
@@ -1353,7 +1354,7 @@ class HomeKioskPanel extends BaseElement {
       (event) => {
         if (event && event.ended) {
           this._setLive(false, "Reloaded");
-          this._setStatus("Home Kiosk reloaded; click Refresh.", false);
+          this._setStatus("Home Kiosk reloaded; click Refresh.", false, true);
           return;
         }
         if (event && event.resync) {
@@ -1447,16 +1448,33 @@ class HomeKioskPanel extends BaseElement {
     this._syncPairPolling();
   }
 
-  /** Remember which control had focus so a live update does not drop a keyboard user's place. */
+  /**
+   * Remember which control had focus, and what was typed in it, so a live update does not drop a
+   * keyboard user's place or a half-typed value.
+   */
   _focusKey() {
     const active = this.shadowRoot.activeElement;
-    return active && active.dataset ? active.dataset.fk || null : null;
+    if (!active || !active.dataset || !active.dataset.fk) return null;
+    const typed = active.tagName === "INPUT" && ["text", "search", "number"].includes(active.type);
+    return {
+      key: active.dataset.fk,
+      value: typed ? active.value : null,
+      start: typed && active.type !== "number" ? active.selectionStart : null,
+      end: typed && active.type !== "number" ? active.selectionEnd : null,
+    };
   }
 
-  _restoreFocus(key) {
-    if (!key) return;
-    const target = this.shadowRoot.querySelector(`[data-fk="${CSS.escape(key)}"]`);
-    if (target && this.shadowRoot.activeElement !== target) target.focus();
+  _restoreFocus(saved) {
+    if (!saved) return;
+    const target = this.shadowRoot.querySelector(`[data-fk="${CSS.escape(saved.key)}"]`);
+    if (!target) return;
+    if (this.shadowRoot.activeElement !== target) target.focus();
+    if (saved.value !== null && target.value !== saved.value) {
+      target.value = saved.value;
+      if (saved.start !== null) target.setSelectionRange(saved.start, saved.end);
+      // Let the field's own listeners (rename button, weather note, drafts) see the restored text.
+      target.dispatchEvent(new Event("input", { bubbles: true }));
+    }
   }
 
   _setTab(id, focus = false) {
@@ -1490,7 +1508,8 @@ class HomeKioskPanel extends BaseElement {
         "aria-selected": selected ? "true" : "false",
         "aria-controls": "hk-panel",
         tabindex: selected ? "0" : "-1",
-        onclick: () => this._setTab(id),
+        dataset: { fk: `tab-${id}` },
+        onclick: () => this._setTab(id, true),
         onkeydown: (e) => {
           const i = ids.indexOf(id);
           let next = null;
@@ -1567,7 +1586,8 @@ class HomeKioskPanel extends BaseElement {
     }
     const monthSel = options(h("select", { dataset: { fk: `${prefix}-month` } }), MONTHS.map((m, i) => [String(i + 1), m]));
     // Default (not just current) values, so the add form's reset() returns to them.
-    monthSel.options[(values.month || new Date().getMonth() + 1) - 1].defaultSelected = true;
+    const monthOption = monthSel.options[(values.month || 1) - 1] || monthSel.options[0];
+    monthOption.defaultSelected = true;
     const dayIn = h("input", { type: "number", min: "1", max: "31", required: true, inputMode: "numeric", value: values.day ? String(values.day) : "", dataset: { fk: `${prefix}-day` } });
     const yearIn = h("input", { type: "number", min: "1900", max: "2100", inputMode: "numeric", placeholder: "Year", value: values.year ? String(values.year) : "", dataset: { fk: `${prefix}-year` } });
     const read = () => ({
@@ -1832,6 +1852,7 @@ class HomeKioskPanel extends BaseElement {
       this._pairList.replaceChildren(...rows);
     } catch (err) {
       this._pairCount.textContent = this._pairErrorText(err);
+      this._pairCancel.hidden = false;
     } finally {
       this._pairBusy = false;
     }
@@ -2060,7 +2081,7 @@ class HomeKioskPanel extends BaseElement {
         placeholder: "weather.home",
         value: typeof settings.weather_entity === "string" ? settings.weather_entity : "weather.home",
         list: listId,
-        spellcheck: false,
+        spellcheck: "false",
         dataset: fk("weather"),
       });
       weatherIn.setAttribute("list", listId);

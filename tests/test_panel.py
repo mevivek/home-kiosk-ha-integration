@@ -151,3 +151,9 @@ def test_panel_opens_the_sidebar_on_phones():
 def test_panel_pair_polling_only_on_displays_tab():
     source = PANEL_JS.read_text(encoding="utf-8")
     assert 'this._tab === "displays"' in source
+
+
+def test_panel_reload_notice_stays_until_dismissed():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    # The reload notice asks the user to act, so it is sticky, not a fading toast.
+    assert '"Home Kiosk reloaded; click Refresh.", false, true' in source
