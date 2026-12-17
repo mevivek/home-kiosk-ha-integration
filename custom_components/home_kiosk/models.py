@@ -22,6 +22,7 @@ from .const import (
     BACKGROUND_STYLES,
     CATALOGUE_ID_PATTERN,
     CATALOGUE_KINDS,
+    CLOCK_STYLES,
     DATE_KINDS,
     DEVICE_KIND_KIOSK,
     DEVICE_KIND_TV,
@@ -33,6 +34,7 @@ from .const import (
     NAME_MAX,
     PHOTO_INTERVALS,
     SETTING_BACKGROUND_STYLE,
+    SETTING_CLOCK_STYLE,
     SETTING_MIC_CORNER,
     SETTING_NIGHT_END,
     SETTING_NIGHT_START,
@@ -300,6 +302,7 @@ _SETTINGS_SCHEMAS = {
             vol.Optional(SETTING_NIGHT_END): _hhmm,
             vol.Optional(SETTING_MIC_CORNER): _one_of(MIC_CORNERS, "invalid_mic_corner"),
             vol.Optional(SETTING_VOICE_ENABLED): _bool("invalid_voice_enabled"),
+            vol.Optional(SETTING_CLOCK_STYLE): _one_of(CLOCK_STYLES, "invalid_clock_style"),
         }
     ),
     DEVICE_KIND_TV: vol.Schema(
@@ -308,6 +311,7 @@ _SETTINGS_SCHEMAS = {
                 BACKGROUND_STYLES, "invalid_background_style"
             ),
             vol.Optional(SETTING_WEATHER_ENTITY): _weather_entity,
+            vol.Optional(SETTING_CLOCK_STYLE): _one_of(CLOCK_STYLES, "invalid_clock_style"),
         }
     ),
 }

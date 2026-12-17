@@ -317,10 +317,41 @@ async def test_tv_device_settings_ws_accepts_new_keys(hass, env):
     assert dict(env.store.get_device(tv_id).settings) == {
         "background_style": "MINIMAL",
         "weather_entity": "weather.garden",
+        "clock_style": "GLASS",
     }
     assert _err(await _call(env.reader, call({"photo_interval": "H1"}))) == "invalid_format"
     assert _err(await _call(env.reader, call({"weather_entity": "light.x"}))) == "invalid_format"
     assert _err(await _call(env.reader, call({"background_style": "NIGHT"}))) == "invalid_format"
+    assert env.store.revision == revision + 1
+
+
+@pytest.mark.parametrize("kind", ["kiosk", "tv"])
+async def test_clock_style_ws_round_trip(hass, env, kind):
+    device_id = new_id()
+    _ok(await _register(env.reader, device_id, kind=kind))
+    revision = env.store.revision
+
+    def call(settings):
+        return {
+            "type": "home_kiosk/device_settings",
+            "api_version": API,
+            "device_id": device_id,
+            "settings": settings,
+        }
+
+    def snapshot_settings(snapshot):
+        return next(d for d in snapshot["devices"] if d["device_id"] == device_id)["settings"]
+
+    snap = _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API}))
+    assert snapshot_settings(snap)["clock_style"] == "GLASS"
+
+    assert _ok(await _call(env.reader, call({"clock_style": "LUMINOUS"}))) == {"revision": revision + 1}
+    snap = _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API}))
+    assert snapshot_settings(snap)["clock_style"] == "LUMINOUS"
+
+    for bad in ("luminous", "NEON", 1):
+        assert _err(await _call(env.reader, call({"clock_style": bad}))) == "invalid_format"
+    assert env.store.get_device(device_id).settings["clock_style"] == "LUMINOUS"
     assert env.store.revision == revision + 1
 
 

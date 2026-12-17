@@ -7,7 +7,7 @@ import re
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.home_kiosk.const import DOMAIN, PANEL_STATIC_URL, PANEL_URL_PATH
+from custom_components.home_kiosk.const import CLOCK_STYLES, DOMAIN, PANEL_STATIC_URL, PANEL_URL_PATH
 
 PANEL_JS = (
     Path(__file__).resolve().parent.parent
@@ -137,8 +137,16 @@ def test_panel_keeps_every_websocket_message():
         "voice_enabled",
         "background_style",
         "weather_entity",
+        "clock_style",
     ):
         assert f"{setting}:" in source, setting
+
+
+def test_panel_clock_styles_match_the_integration():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    for style in CLOCK_STYLES:
+        assert f'["{style}",' in source, style
+    assert 'settings.clock_style || "GLASS"' in source
 
 
 def test_panel_opens_the_sidebar_on_phones():

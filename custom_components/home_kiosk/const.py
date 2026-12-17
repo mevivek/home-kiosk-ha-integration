@@ -98,11 +98,14 @@ SETTING_MIC_CORNER: Final = "mic_corner"
 SETTING_VOICE_ENABLED: Final = "voice_enabled"
 SETTING_BACKGROUND_STYLE: Final = "background_style"
 SETTING_WEATHER_ENTITY: Final = "weather_entity"
+SETTING_CLOCK_STYLE: Final = "clock_style"
 
 PHOTO_INTERVALS: Final = ("M5", "M10", "M30", "H1", "H3", "DAILY")
 MIC_CORNERS: Final = ("LEFT", "RIGHT")
 # The Android BackgroundStyle enum names.
 BACKGROUND_STYLES: Final = ("ATMOSPHERIC", "AURORA", "MINIMAL")
+# The Android ClockStyle enum names (kiosk and TV).
+CLOCK_STYLES: Final = ("GLASS", "LUMINOUS")
 # Empty (no weather) or a weather entity id. ASCII classes only.
 WEATHER_ENTITY_PATTERN: Final = r"^weather\.[a-z0-9_]{1,64}$"
 WEATHER_ENTITY_MAX: Final = 80
@@ -113,10 +116,12 @@ KIOSK_DEFAULTS: Final = MappingProxyType({
     SETTING_NIGHT_END: "06:00",
     SETTING_MIC_CORNER: "RIGHT",
     SETTING_VOICE_ENABLED: False,
+    SETTING_CLOCK_STYLE: "GLASS",
 })
 TV_DEFAULTS: Final = MappingProxyType({
     SETTING_BACKGROUND_STYLE: "ATMOSPHERIC",
     SETTING_WEATHER_ENTITY: "weather.home",
+    SETTING_CLOCK_STYLE: "GLASS",
 })
 
 # WebSocket error codes (fixed; messages never echo input).

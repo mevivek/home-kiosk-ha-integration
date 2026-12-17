@@ -5,7 +5,9 @@
 - Redesigned admin sidebar panel: a **Coming up** strip of the next family dates, tabs for Family dates, Displays, Festivals and Household, inline add and edit, switches and choices instead of raw checkboxes, TV background previews, weather entity suggestions, and clear loading, empty, error and success states. Uses Home Assistant theme colours (light and dark) with the kiosk's marigold accent, and system fonts only.
 - On phones the panel has a menu button that opens the Home Assistant sidebar.
 - Pairing checks for waiting displays only while the **Displays** tab is open.
-- No change to the WebSocket API, entities or panel registration.
+- The panel's own redesign changes no WebSocket API, entities or panel registration.
+- New per-device setting `clock_style` for kiosks and TVs: `GLASS` (default) or `LUMINOUS`, the clock look on the display. It is a `select` entity on each device (`glass`, `luminous`), is synced in `settings` over `home_kiosk/device_settings`, `home_kiosk/snapshot` and `home_kiosk/subscribe`, and is a **Clock** choice for each display in the panel. Devices stored before this release get `GLASS` on load. Unknown values are refused with `invalid_format`.
+- The new setting is additive, so `API_VERSION` stays `1`; apps that do not know `clock_style` keep working.
 
 ## 0.3.0
 
