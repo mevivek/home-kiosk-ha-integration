@@ -7,6 +7,12 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 
+const DATE_KINDS = [
+  ["birthday", "Birthday"],
+  ["anniversary", "Anniversary"],
+  ["other", "Other"],
+];
+
 const DIET_LABELS = [
   ["not_set", "Not set"],
   ["vegetarian", "Vegetarian"],
@@ -48,11 +54,143 @@ const MIC_CORNERS = [
   ["RIGHT", "Bottom right"],
 ];
 
+const TABS = [
+  ["dates", "Family dates"],
+  ["displays", "Displays"],
+  ["festivals", "Festivals"],
+  ["household", "Household"],
+];
+
+const TOAST_MS = 4000;
+const UPCOMING_LIMIT = 4;
+const DAY_MS = 86400000;
+
+/* ---------- Pure helpers (exported for tests) ---------- */
+
+function isLeap(year) {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+/** The next date on or after `today` that a yearly (month, day) falls on. 29 Feb falls on 28 Feb in other years. */
+export function nextOccurrence(month, day, today) {
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  for (let year = start.getFullYear(); year <= start.getFullYear() + 1; year += 1) {
+    const d = month === 2 && day === 29 && !isLeap(year) ? 28 : day;
+    const candidate = new Date(year, month - 1, d);
+    if (candidate >= start) return candidate;
+  }
+  return new Date(start.getFullYear() + 1, month - 1, day);
+}
+
+/** Whole days from `today` to `target` (both taken at local midnight). */
+export function daysUntil(target, today) {
+  const a = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const b = Date.UTC(target.getFullYear(), target.getMonth(), target.getDate());
+  return Math.round((b - a) / DAY_MS);
+}
+
+export function countdownText(days) {
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  return `In ${days} days`;
+}
+
+/** "Turns 8", "40 years" or "" when there is no year or it is not yet reached. */
+export function milestoneText(kind, birthYear, occurrenceYear) {
+  if (!birthYear) return "";
+  const n = occurrenceYear - birthYear;
+  if (n <= 0) return "";
+  if (kind === "birthday") return `Turns ${n}`;
+  return `${n} ${n === 1 ? "year" : "years"}`;
+}
+
+/** The next `limit` live family dates with their occurrence and countdown, soonest first. */
+export function upcomingDates(dates, today, limit = UPCOMING_LIMIT) {
+  return (dates || [])
+    .filter((d) => d && !d.deleted)
+    .map((d) => {
+      const when = nextOccurrence(d.month, d.day, today);
+      return { date: d, when, days: daysUntil(when, today) };
+    })
+    .sort((a, b) => a.days - b.days || a.date.name.localeCompare(b.date.name))
+    .slice(0, limit);
+}
+
+/** "just now", "5 min ago", "3 h ago", "2 days ago", or "" for no time. */
+export function relativeTime(iso, now) {
+  if (!iso) return "";
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return "";
+  const s = Math.max(0, Math.round((now.getTime() - then) / 1000));
+  if (s < 60) return "just now";
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const days = Math.round(h / 24);
+  return `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
+/* ---------- DOM helpers ---------- */
+
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
+}
+
+/** Element builder: props are set as properties when the element has one, else as attributes. */
+function h(tag, props, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = String(value);
+    else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value);
+    else if (key === "dataset") Object.assign(node.dataset, value);
+    else if (key in node && !key.includes("-") && key !== "list") node[key] = value;
+    else node.setAttribute(key, value === true ? "" : String(value));
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : String(child));
+  }
+  return node;
+}
+
+const ICONS = {
+  refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
+  plus: "M12 5v14M5 12h14",
+  edit: "M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+  tablet: "M7 3h10a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2",
+  tv: "M3 5h18v12H3zM8 21h8M12 17v4",
+  close: "M6 6l12 12M18 6L6 18",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+  alert: "M12 9v4M12 16.5v.5M12 3l10 18H2z",
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  menu: "M4 7h16M4 12h16M4 17h16",
+};
+
+const iconCache = new Map();
+
+/** An inline SVG icon. Built by the HTML parser from the fixed paths above (no caller input). */
+function icon(name) {
+  if (!iconCache.has(name)) {
+    const markup = `<svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><path d="${ICONS[name] || ""}"></path></svg>`;
+    const doc = new DOMParser().parseFromString(markup, "text/html");
+    iconCache.set(name, doc.body.firstElementChild);
+  }
+  return document.importNode(iconCache.get(name), true);
+}
+
+function options(select, pairs, value) {
+  for (const [val, label] of pairs) {
+    select.appendChild(h("option", { value: val, text: label }));
+  }
+  if (value !== undefined) select.value = value;
+  return select;
 }
 
 function uuid4() {
@@ -67,34 +205,960 @@ function uuid4() {
   return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
 }
 
-class HomeKioskPanel extends HTMLElement {
+function initials(name) {
+  const parts = String(name || "?").trim().split(/\s+/).filter(Boolean);
+  return (parts.slice(0, 2).map((p) => p[0]).join("") || "?").toUpperCase();
+}
+
+function kindLabel(kind) {
+  const found = DATE_KINDS.find(([k]) => k === kind);
+  return found ? found[1] : String(kind);
+}
+
+const STYLE = `
+  :host {
+    --hk-accent: #f4a93c;
+    --hk-accent-ink: #8a5300;
+    --hk-on-accent: #241600;
+    --hk-rose: #c2506a;
+    --hk-radius-lg: 18px;
+    --hk-radius: 10px;
+    --hk-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --hk-sans: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif));
+    --hk-surface: var(--card-background-color, #ffffff);
+    --hk-sunken: var(--secondary-background-color, #f2f2f2);
+    --hk-line: var(--divider-color, rgba(0, 0, 0, 0.12));
+    --hk-text: var(--primary-text-color, #1d1d1d);
+    --hk-muted: var(--secondary-text-color, #6b6b6b);
+    --hk-error: var(--error-color, #db4437);
+    --hk-success: var(--success-color, #43a047);
+    display: block;
+    min-height: 100vh;
+    box-sizing: border-box;
+    background: var(--primary-background-color, #fafafa);
+    color: var(--hk-text);
+    font-family: var(--hk-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  :host([dark]) {
+    --hk-accent-ink: #f4a93c;
+    --hk-rose: #e48aa0;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  .page {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 28px 28px 64px;
+  }
+  .icon {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  /* Header */
+  .masthead {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .masthead .titles { flex: 1; min-width: 0; }
+  h1 {
+    margin: 0;
+    font-family: var(--hk-serif);
+    font-weight: 400;
+    font-size: 40px;
+    line-height: 1.05;
+    letter-spacing: -0.01em;
+  }
+  .lede {
+    margin: 6px 0 0;
+    color: var(--hk-muted);
+    max-width: 60ch;
+  }
+  .masthead-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 4px;
+  }
+  .live {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--hk-line);
+    color: var(--hk-muted);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .live::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--hk-muted);
+  }
+  .live.on::before { background: var(--hk-success); }
+  .live.off { color: var(--hk-error); border-color: color-mix(in srgb, var(--hk-error) 40%, transparent); }
+  .live.off::before { background: var(--hk-error); }
+
+  /* Upcoming: the one bold element */
+  .upcoming {
+    margin: 28px 0 8px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-top: 1px solid var(--hk-line);
+    border-bottom: 1px solid var(--hk-line);
+  }
+  .upcoming .when {
+    padding: 18px 20px 18px 0;
+    min-width: 0;
+  }
+  .upcoming .when + .when {
+    padding-left: 20px;
+    border-left: 1px solid var(--hk-line);
+  }
+  .upcoming .num {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-family: var(--hk-serif);
+    font-variant-numeric: lining-nums tabular-nums;
+    line-height: 1;
+  }
+  .upcoming .num b {
+    font-weight: 400;
+    font-size: 52px;
+    letter-spacing: -0.02em;
+  }
+  .upcoming .num span {
+    font-size: 18px;
+    color: var(--hk-muted);
+  }
+  .upcoming .when.soon .num b { color: var(--hk-accent-ink); }
+  .upcoming .who {
+    margin-top: 10px;
+    font-weight: 500;
+    font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .upcoming .what {
+    color: var(--hk-muted);
+    font-size: 13px;
+  }
+  .upcoming .what .count { color: var(--hk-text); }
+  .upcoming .when.soon .what .count { color: var(--hk-accent-ink); font-weight: 500; }
+  .upcoming-empty {
+    margin: 28px 0 8px;
+    padding: 22px 0;
+    border-top: 1px solid var(--hk-line);
+    border-bottom: 1px solid var(--hk-line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .upcoming-empty p { margin: 0; color: var(--hk-muted); }
+  .upcoming-empty strong {
+    display: block;
+    color: var(--hk-text);
+    font-family: var(--hk-serif);
+    font-weight: 400;
+    font-size: 24px;
+  }
+
+  /* Tabs */
+  .tabs {
+    display: flex;
+    gap: 4px;
+    margin: 24px 0 20px;
+    border-bottom: 1px solid var(--hk-line);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px;
+    background: none;
+    border: 0;
+    border-radius: 8px 8px 0 0;
+    color: var(--hk-muted);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab:hover { color: var(--hk-text); }
+  .tab[aria-selected="true"] { color: var(--hk-text); }
+  .tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: -1px;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+    background: var(--hk-accent);
+  }
+  .tab .count {
+    min-width: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--hk-sunken);
+    font-size: 12px;
+    line-height: 20px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Sections */
+  .stack { display: grid; gap: 20px; }
+  .section {
+    background: var(--hk-surface);
+    border: 1px solid var(--hk-line);
+    border-radius: var(--hk-radius-lg);
+    padding: 20px 22px;
+  }
+  .section-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .section-head .hint { margin-top: 2px; }
+  h2 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .hint {
+    margin: 0;
+    color: var(--hk-muted);
+    font-size: 13px;
+    max-width: 68ch;
+  }
+  .month {
+    margin: 22px 0 6px;
+    font-family: var(--hk-serif);
+    font-size: 19px;
+    font-weight: 400;
+    color: var(--hk-muted);
+  }
+  .month:first-child { margin-top: 0; }
+
+  /* Controls */
+  button { font: inherit; }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 0 16px;
+    border-radius: var(--hk-radius);
+    border: 1px solid transparent;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn .icon { width: 18px; height: 18px; }
+  .btn.primary { background: var(--hk-accent); color: var(--hk-on-accent); }
+  .btn.primary:hover { background: color-mix(in srgb, var(--hk-accent) 88%, black); }
+  .btn.quiet {
+    background: transparent;
+    color: var(--hk-text);
+    border-color: var(--hk-line);
+  }
+  .btn.quiet:hover { background: var(--hk-sunken); }
+  .btn.danger-text {
+    background: transparent;
+    color: var(--hk-error);
+    padding: 0 10px;
+  }
+  .btn.danger-text:hover { background: color-mix(in srgb, var(--hk-error) 10%, transparent); }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: var(--hk-radius);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--hk-muted);
+    cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--hk-sunken); color: var(--hk-text); }
+  .icon-btn.danger:hover { color: var(--hk-error); }
+  .icon-btn.bordered { border-color: var(--hk-line); }
+
+  :is(button, input, select, .choice, .swatch):focus-visible,
+  .choice:has(input:focus-visible),
+  .swatch:has(input:focus-visible) {
+    outline: 2px solid var(--hk-accent);
+    outline-offset: 2px;
+  }
+
+  input[type="text"], input[type="number"], input[type="time"], input[type="search"], select {
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 12px;
+    font: inherit;
+    color: var(--hk-text);
+    background: var(--hk-surface);
+    border: 1px solid var(--hk-line);
+    border-radius: var(--hk-radius);
+    color-scheme: inherit;
+  }
+  :host([dark]) input, :host([dark]) select { color-scheme: dark; }
+  input:hover, select:hover { border-color: color-mix(in srgb, var(--hk-text) 35%, transparent); }
+  input:focus, select:focus { border-color: var(--hk-accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--hk-accent) 25%, transparent); }
+  input:user-invalid { border-color: var(--hk-error); }
+  .field { display: grid; gap: 6px; min-width: 0; }
+  .field > .label, .switch-row > .label { font-size: 13px; font-weight: 500; }
+  .switch-row { min-height: 40px; }
+  .field > .label .opt { color: var(--hk-muted); font-weight: 400; }
+  .field .note { font-size: 12.5px; color: var(--hk-muted); }
+  .field .note.warn { color: var(--hk-accent-ink); }
+  .field .note.bad { color: var(--hk-error); }
+
+  /* Segmented radios */
+  .segmented {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--hk-sunken);
+    border: 0;
+    margin: 0;
+    min-width: 0;
+    justify-self: start;
+  }
+  .choice {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    color: var(--hk-muted);
+    font-weight: 500;
+    font-size: 13px;
+  }
+  .choice input { position: absolute; opacity: 0; pointer-events: none; }
+  .choice:has(input:checked) {
+    background: var(--hk-surface);
+    color: var(--hk-text);
+    box-shadow: 0 0 0 1px var(--hk-line);
+  }
+  .choice:hover { color: var(--hk-text); }
+
+  /* Switch */
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+  }
+  input.switch {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: none;
+    position: relative;
+    width: 40px;
+    height: 24px;
+    margin: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--hk-text) 22%, transparent);
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+  input.switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    transition: transform 120ms ease;
+  }
+  input.switch:checked { background: var(--hk-accent); }
+  input.switch:checked::after { transform: translateX(16px); }
+  @media (prefers-reduced-motion: reduce) {
+    input.switch, input.switch::after { transition: none; }
+  }
+
+  /* Family dates */
+  .date-list { display: grid; }
+  .date-row {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 0;
+    border-top: 1px solid var(--hk-line);
+  }
+  .month + .date-list .date-row:first-child { border-top: 0; }
+  .day {
+    display: grid;
+    justify-items: center;
+    line-height: 1;
+  }
+  .day b {
+    font-family: var(--hk-serif);
+    font-weight: 400;
+    font-size: 30px;
+    font-variant-numeric: lining-nums tabular-nums;
+  }
+  .day i {
+    margin-top: 6px;
+    width: 18px;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--hk-muted);
+  }
+  .day i.birthday { background: var(--hk-accent); }
+  .day i.anniversary { background: var(--hk-rose); }
+  .date-name { font-weight: 500; font-size: 15px; overflow-wrap: anywhere; }
+  .date-meta { color: var(--hk-muted); font-size: 13px; }
+  .date-count {
+    color: var(--hk-muted);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .date-count.soon { color: var(--hk-accent-ink); font-weight: 500; }
+  .row-actions { display: flex; gap: 2px; }
+
+  .date-form {
+    display: grid;
+    grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: 14px;
+    align-items: end;
+  }
+  .date-form .name-field { grid-column: span 2; }
+  .date-form .kind-field { grid-column: span 2; }
+  .date-form .segmented { flex-wrap: nowrap; }
+  .date-form .span-all { grid-column: 1 / -1; }
+  .form-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .editing {
+    padding: 16px;
+    margin: 6px -16px;
+    border-radius: 14px;
+    background: var(--hk-sunken);
+    border-top: 0;
+  }
+  .editing + .date-row { border-top: 0; }
+  .add-panel {
+    padding: 18px;
+    margin-bottom: 6px;
+    border-radius: 14px;
+    background: var(--hk-sunken);
+  }
+
+  .empty {
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+    padding: 8px 0 4px;
+  }
+  .empty strong { font-family: var(--hk-serif); font-weight: 400; font-size: 22px; }
+  .empty p { margin: 0; color: var(--hk-muted); max-width: 52ch; }
+
+  /* Pairing */
+  .pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 28px;
+  }
+  .steps {
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+    display: grid;
+    gap: 10px;
+  }
+  .steps li {
+    counter-increment: step;
+    display: grid;
+    grid-template-columns: 26px 1fr;
+    gap: 10px;
+    color: var(--hk-muted);
+  }
+  .steps li::before {
+    content: counter(step);
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1px solid var(--hk-line);
+    color: var(--hk-text);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .pair-form { display: grid; gap: 14px; align-content: start; }
+  .pair-fields {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+  }
+  input.code {
+    width: 6.9em;
+    min-height: 56px;
+    padding: 6px 0 6px 0.45em;
+    font-family: var(--hk-serif);
+    font-size: 32px;
+    letter-spacing: 0.35em;
+    font-variant-numeric: lining-nums tabular-nums;
+  }
+  input.code::placeholder { color: color-mix(in srgb, var(--hk-muted) 55%, transparent); }
+  .pair-msg { font-size: 13px; min-height: 20px; margin: 0; }
+  .pair-msg.bad { color: var(--hk-error); }
+  .pair-msg.good { color: var(--hk-success); }
+  .waiting {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--hk-line);
+    display: grid;
+    gap: 8px;
+  }
+  .waiting-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    color: var(--hk-muted);
+    font-size: 13px;
+  }
+  .waiting-head .n { color: var(--hk-text); font-weight: 500; }
+  .waiting-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: var(--hk-radius);
+    background: var(--hk-sunken);
+    font-size: 13px;
+  }
+  .waiting-item .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--hk-accent);
+  }
+  .waiting-item .age { margin-left: auto; color: var(--hk-muted); font-variant-numeric: tabular-nums; }
+
+  /* Devices */
+  .device-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .device-icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--hk-sunken);
+    color: var(--hk-text);
+  }
+  .device-icon .icon { width: 22px; height: 22px; }
+  .device-title { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; }
+  .rename {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  input.name-input {
+    min-height: 34px;
+    padding: 4px 8px;
+    margin-left: -9px;
+    border-color: transparent;
+    background: transparent;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  input.name-input:hover { border-color: var(--hk-line); }
+  .device-meta { color: var(--hk-muted); font-size: 13px; }
+  .tag {
+    display: inline-block;
+    padding: 0 8px;
+    margin-right: 6px;
+    border-radius: 6px;
+    background: var(--hk-sunken);
+    color: var(--hk-text);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 20px;
+  }
+  .settings {
+    margin-top: 18px;
+    padding-top: 18px;
+    border-top: 1px solid var(--hk-line);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 28px;
+  }
+  .settings .wide { grid-column: 1 / -1; }
+  .night {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+  .night span { color: var(--hk-muted); font-size: 13px; }
+  .swatches {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 200px));
+    gap: 12px;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+  }
+  .swatches legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 500; }
+  .swatch {
+    position: relative;
+    display: grid;
+    gap: 8px;
+    padding: 8px 8px 10px;
+    border-radius: 14px;
+    border: 1px solid var(--hk-line);
+    cursor: pointer;
+  }
+  .swatch input { position: absolute; opacity: 0; pointer-events: none; }
+  .swatch:has(input:checked) { border-color: var(--hk-accent); box-shadow: 0 0 0 1px var(--hk-accent); }
+  .swatch .art {
+    aspect-ratio: 16 / 9;
+    border-radius: 8px;
+    position: relative;
+  }
+  .swatch .art.ATMOSPHERIC { background: linear-gradient(180deg, #1b2a4a 0%, #4a5f8f 48%, #e5a06b 82%, #f3c58a 100%); }
+  .swatch .art.AURORA { background: linear-gradient(160deg, #0b1d2a 10%, #136a6a 45%, #5b3f8f 75%, #0b1d2a 100%); }
+  .swatch .art.MINIMAL { background: linear-gradient(180deg, #2a2d33 0%, #111317 100%); }
+  .swatch .art::after {
+    content: "21:40";
+    position: absolute;
+    left: 10px;
+    bottom: 6px;
+    color: rgba(255, 255, 255, 0.9);
+    font-family: var(--hk-serif);
+    font-size: 18px;
+  }
+  .swatch .check {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    display: none;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--hk-accent);
+    color: var(--hk-on-accent);
+  }
+  .swatch .check .icon { width: 14px; height: 14px; stroke-width: 2.6; }
+  .swatch:has(input:checked) .check { display: grid; }
+  .swatch .s-name { font-weight: 600; font-size: 13px; padding: 0 4px; }
+  .swatch .s-desc { color: var(--hk-muted); font-size: 12px; padding: 0 4px; line-height: 1.35; }
+
+  /* Festivals */
+  .master {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .toolbar {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+  }
+  .search {
+    position: relative;
+    flex: 1 1 240px;
+    max-width: 360px;
+  }
+  .search .icon {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 18px;
+    height: 18px;
+    color: var(--hk-muted);
+  }
+  .search input { padding-left: 38px; }
+  .fest-table { width: 100%; border-collapse: collapse; }
+  .fest-table th {
+    text-align: left;
+    font-weight: 500;
+    font-size: 12.5px;
+    color: var(--hk-muted);
+    padding: 10px 0 8px;
+  }
+  .fest-table th.col { width: 92px; text-align: center; }
+  .fest-table td { padding: 10px 0; border-top: 1px solid var(--hk-line); }
+  .fest-table td.col { text-align: center; }
+  .fest-table td.col input.switch { vertical-align: middle; }
+  .group-title {
+    font-family: var(--hk-serif);
+    font-size: 19px;
+    font-weight: 400;
+    color: var(--hk-muted);
+    padding-top: 18px !important;
+    border-top: 0 !important;
+  }
+
+  /* Household */
+  .two-col {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .diet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border: 0; padding: 0; margin: 0; }
+  .diet .choice {
+    min-height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--hk-line);
+    border-radius: var(--hk-radius);
+    color: var(--hk-text);
+    font-size: 14px;
+  }
+  .diet .choice:has(input:checked) {
+    border-color: var(--hk-accent);
+    box-shadow: 0 0 0 1px var(--hk-accent);
+    background: color-mix(in srgb, var(--hk-accent) 10%, var(--hk-surface));
+  }
+  .people { display: grid; margin: 6px 0 14px; }
+  .person {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 0;
+    border-top: 1px solid var(--hk-line);
+    cursor: pointer;
+  }
+  .person:first-child { border-top: 0; }
+  .avatar {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--hk-sunken);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .person .pid {
+    display: block;
+    color: var(--hk-muted);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .person input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--hk-accent); }
+  .save-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .save-bar .hint { font-size: 12.5px; }
+  .refusals { display: grid; gap: 6px; }
+  .refusal { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--hk-line); }
+  .refusal:first-child { border-top: 0; }
+  .refusal .n { color: var(--hk-error); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* Feedback */
+  .alert {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 20px 0 0;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--hk-error) 45%, transparent);
+    background: color-mix(in srgb, var(--hk-error) 8%, var(--hk-surface));
+  }
+  .alert .icon { color: var(--hk-error); margin-top: 1px; }
+  .alert .msg { flex: 1; }
+  .alert.info { border-color: var(--hk-line); background: var(--hk-surface); }
+  .alert.info .icon { color: var(--hk-muted); }
+  .toast-region {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    z-index: 5;
+    pointer-events: none;
+  }
+  .toast {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    border-radius: 12px;
+    background: var(--hk-text);
+    color: var(--primary-background-color, #fff);
+    font-weight: 500;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+  }
+  .toast .icon { color: var(--hk-accent); }
+  .skeleton { display: grid; gap: 14px; margin-top: 28px; }
+  .bone { height: 14px; border-radius: 6px; background: var(--hk-sunken); }
+  .bone.tall { height: 96px; border-radius: 14px; }
+  .error-state {
+    margin-top: 28px;
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+  }
+  .error-state strong { font-family: var(--hk-serif); font-weight: 400; font-size: 26px; }
+  .error-state p { margin: 0; color: var(--hk-muted); }
+
+  /* Narrow */
+  .menu-btn { display: none; margin: 2px 0 0 -8px; }
+  :host([narrow]) .menu-btn { display: inline-grid; }
+  @media (max-width: 760px) {
+    .page { padding: 16px 16px 56px; }
+    h1 { font-size: 30px; }
+    .masthead { gap: 10px; }
+    .masthead-actions { padding-top: 0; }
+    .pair-fields { grid-template-columns: 1fr; }
+    .upcoming {
+      grid-template-columns: none;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(160px, 62%);
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scrollbar-width: none;
+    }
+    .upcoming .when { scroll-snap-align: start; }
+    .upcoming .num b { font-size: 44px; }
+    .section { padding: 16px; border-radius: 14px; }
+    .date-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .date-form .name-field, .date-form .kind-field { grid-column: 1 / -1; }
+    .date-form .segmented { flex-wrap: wrap; }
+    .date-row { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; }
+    .date-row .date-count { grid-column: 2; grid-row: 2; text-align: left; margin-top: -8px; }
+    .date-row .row-actions { grid-column: 3; grid-row: 1 / span 2; }
+    .day b { font-size: 26px; }
+    .pair { grid-template-columns: 1fr; gap: 18px; }
+    .settings { grid-template-columns: 1fr; }
+    .swatches { grid-template-columns: repeat(3, minmax(96px, 1fr)); overflow-x: auto; }
+    .two-col { grid-template-columns: 1fr; }
+    .editing { margin: 6px -10px; padding: 14px 10px; }
+    .fest-table th.col { width: 64px; }
+  }
+`;
+
+const BaseElement = typeof HTMLElement === "undefined" ? class {} : HTMLElement;
+
+class HomeKioskPanel extends BaseElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._hass = null;
+    this._narrow = false;
     this._snapshot = null;
     this._users = [];
     this._writerIds = new Set();
+    this._writerDraft = null;
     this._tvUserId = null;
     this._rejections = {};
     this._editingDateId = null;
+    this._editDraft = null;
+    this._adding = false;
     this._statusText = "";
     this._statusError = false;
+    this._loadError = "";
+    this._live = false;
     this._unsub = null;
     this._loading = false;
     this._mounted = false;
+    this._tab = "dates";
+    this._festQuery = "";
     this._pairCard = null;
     this._pairTimer = null;
     this._pairBusy = false;
+    this._toastTimer = null;
     this._onVisibility = () => this._syncPairPolling();
+    try {
+      const saved = globalThis.sessionStorage && sessionStorage.getItem("home-kiosk-tab");
+      if (saved && TABS.some(([id]) => id === saved)) this._tab = saved;
+    } catch (_err) {
+      // Storage can be blocked; the default tab is fine.
+    }
   }
 
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
+    this.toggleAttribute("dark", Boolean(hass && hass.themes && hass.themes.darkMode));
     if (first && this.isConnected) {
       this._bootstrap();
     }
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  set narrow(value) {
+    this._narrow = Boolean(value);
+    this.toggleAttribute("narrow", this._narrow);
+  }
+
+  get narrow() {
+    return this._narrow;
   }
 
   connectedCallback() {
@@ -112,211 +1176,128 @@ class HomeKioskPanel extends HTMLElement {
   disconnectedCallback() {
     document.removeEventListener("visibilitychange", this._onVisibility);
     this._stopPairPolling();
+    if (this._toastTimer) {
+      clearTimeout(this._toastTimer);
+      this._toastTimer = null;
+    }
     if (this._unsub) {
       this._unsub();
       this._unsub = null;
     }
   }
 
+  /* ---------- Shell, status and loading ---------- */
+
   _buildShell() {
-    const style = document.createElement("style");
-    style.textContent = `
-      :host {
-        display: block;
-        min-height: 100vh;
-        box-sizing: border-box;
-        background: var(--primary-background-color, #111317);
-        color: var(--primary-text-color, #eef1f5);
-        font-family: var(--paper-font-body1_-_font-family, system-ui, sans-serif);
-        padding: 20px;
-      }
-      .wrap {
-        max-width: 1120px;
-        margin: 0 auto;
-        display: grid;
-        gap: 16px;
-      }
-      .header {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-      }
-      h1 {
-        margin: 0;
-        font-size: 1.6rem;
-        font-weight: 600;
-      }
-      h2 {
-        margin: 0 0 12px;
-        font-size: 1.15rem;
-        font-weight: 600;
-      }
-      .banner {
-        padding: 10px 14px;
-        border-radius: 8px;
-        border: 1px solid var(--divider-color, #2f3542);
-        background: var(--secondary-background-color, #1a1f28);
-        font-size: 0.95rem;
-      }
-      .banner.error {
-        border-color: var(--error-color, #db4437);
-        color: var(--error-color, #ff8a80);
-      }
-      .banner[hidden] { display: none; }
-      .grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-        gap: 16px;
-        align-items: start;
-      }
-      ha-card, .card {
-        display: block;
-        background: var(--card-background-color, #1b2029);
-        border: 1px solid var(--divider-color, #2d3442);
-        border-radius: var(--ha-card-border-radius, 12px);
-        padding: 16px;
-      }
-      .card.wide {
-        grid-column: 1 / -1;
-      }
-      .muted {
-        color: var(--secondary-text-color, #9aa4b2);
-        font-size: 0.92rem;
-      }
-      .row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        align-items: center;
-      }
-      .list {
-        display: grid;
-        gap: 8px;
-        margin-top: 10px;
-      }
-      .item {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        padding: 10px 12px;
-        border: 1px solid var(--divider-color, #2d3442);
-        border-radius: 8px;
-        background: var(--primary-background-color, rgba(255, 255, 255, 0.02));
-      }
-      .item-main {
-        flex: 1 1 200px;
-        min-width: 0;
-      }
-      .item-title {
-        font-weight: 600;
-        word-break: break-word;
-      }
-      .item-sub {
-        font-size: 0.88rem;
-        color: var(--secondary-text-color, #9aa4b2);
-      }
-      input, select {
-        font: inherit;
-        color: inherit;
-        background: var(--primary-background-color, #111419);
-        border: 1px solid var(--divider-color, #384152);
-        border-radius: 6px;
-        padding: 7px 10px;
-        min-height: 36px;
-        box-sizing: border-box;
-      }
-      button {
-        font: inherit;
-        font-weight: 600;
-        border: 1px solid transparent;
-        border-radius: 6px;
-        padding: 7px 13px;
-        min-height: 36px;
-        cursor: pointer;
-        background: var(--primary-color, #03a9f4);
-        color: var(--text-primary-color, #ffffff);
-      }
-      button.secondary {
-        background: transparent;
-        color: var(--primary-text-color, #eef1f5);
-        border-color: var(--divider-color, #384152);
-      }
-      button.danger {
-        background: var(--error-color, #c93b37);
-        color: #ffffff;
-      }
-      label.check {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        min-height: 36px;
-        cursor: pointer;
-      }
-      label.field {
-        display: grid;
-        gap: 4px;
-        font-size: 0.9rem;
-      }
-      .form-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-        gap: 8px;
-        margin-bottom: 10px;
-      }
-      .device-card {
-        display: grid;
-        gap: 10px;
-        padding: 12px;
-        border: 1px solid var(--divider-color, #2d3442);
-        border-radius: 10px;
-      }
-      .badge {
-        display: inline-block;
-        padding: 2px 8px;
-        border-radius: 999px;
-        font-size: 0.78rem;
-        font-weight: 600;
-        border: 1px solid var(--divider-color, #384152);
-        color: var(--secondary-text-color, #9aa4b2);
-      }
-    `;
-    const root = el("div", "wrap");
-    const header = el("div", "header");
-    header.appendChild(el("h1", null, "Home Kiosk"));
-    const refreshBtn = el("button", "secondary", "Refresh");
-    refreshBtn.type = "button";
-    refreshBtn.addEventListener("click", () => this._bootstrap());
-    header.appendChild(refreshBtn);
-    root.appendChild(header);
+    const style = el("style");
+    style.textContent = STYLE;
 
-    this._banner = el("div", "banner");
-    this._banner.setAttribute("role", "status");
-    this._banner.hidden = true;
-    root.appendChild(this._banner);
+    const menuBtn = h("button", {
+      type: "button",
+      class: "icon-btn menu-btn",
+      "aria-label": "Open the sidebar",
+      onclick: () => this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true })),
+    }, icon("menu"));
 
-    this._grid = el("div", "grid");
-    root.appendChild(this._grid);
+    this._liveChip = h("span", { class: "live", text: "Connecting" });
+    const refreshBtn = h("button", {
+      type: "button",
+      class: "icon-btn bordered",
+      "aria-label": "Refresh",
+      title: "Refresh",
+      onclick: () => this._bootstrap(),
+    }, icon("refresh"));
 
-    this.shadowRoot.replaceChildren(style, root);
+    const masthead = h("header", { class: "masthead" },
+      menuBtn,
+      h("div", { class: "titles" }, h("h1", { text: "Home Kiosk" })),
+      h("div", { class: "masthead-actions" }, this._liveChip, refreshBtn),
+    );
+    const lede = h("p", { class: "lede", text: "Family dates, festivals and display settings for the kiosk and TVs at home." });
+
+    this._banner = h("div", { class: "alert", role: "alert", hidden: true });
+    this._upcoming = h("section", { "aria-label": "Coming up" });
+    this._tabsEl = h("div", { class: "tabs", role: "tablist", "aria-label": "Home Kiosk sections" });
+    this._panelEl = h("div", { role: "tabpanel", id: "hk-panel", tabindex: "-1" });
+    this._body = h("div", null, this._upcoming, this._tabsEl, this._panelEl);
+    this._stateEl = h("div");
+
+    this._toast = h("div", { class: "toast-region", role: "status", "aria-live": "polite" });
+
+    const page = h("div", { class: "page" }, masthead, lede, this._banner, this._stateEl, this._body);
+    this.shadowRoot.replaceChildren(style, page, this._toast);
+    this._renderState();
   }
 
   _setStatus(text, isError = false) {
     this._statusText = text;
     this._statusError = isError;
     if (!this._banner) return;
+    if (this._toastTimer) {
+      clearTimeout(this._toastTimer);
+      this._toastTimer = null;
+    }
     if (!text) {
       this._banner.hidden = true;
-      this._banner.textContent = "";
-      this._banner.className = "banner";
-    } else {
-      this._banner.hidden = false;
-      this._banner.textContent = text;
-      this._banner.className = isError ? "banner error" : "banner";
+      this._banner.replaceChildren();
+      this._toast.replaceChildren();
+      return;
     }
+    if (isError) {
+      this._toast.replaceChildren();
+      const dismiss = h("button", {
+        type: "button",
+        class: "icon-btn",
+        "aria-label": "Dismiss",
+        onclick: () => this._setStatus(""),
+      }, icon("close"));
+      this._banner.className = "alert";
+      this._banner.replaceChildren(icon("alert"), h("div", { class: "msg", text }), dismiss);
+      this._banner.hidden = false;
+    } else {
+      this._banner.hidden = true;
+      this._banner.replaceChildren();
+      this._toast.replaceChildren(h("div", { class: "toast" }, icon("check"), text));
+      this._toastTimer = setTimeout(() => {
+        this._toast.replaceChildren();
+        this._toastTimer = null;
+      }, TOAST_MS);
+    }
+  }
+
+  _setLive(on, label) {
+    this._live = on;
+    if (!this._liveChip) return;
+    this._liveChip.className = `live ${on ? "on" : "off"}`;
+    this._liveChip.textContent = label || (on ? "Live" : "Not connected");
+  }
+
+  _renderState() {
+    if (!this._stateEl) return;
+    if (this._snapshot) {
+      this._stateEl.replaceChildren();
+      this._body.hidden = false;
+      return;
+    }
+    this._body.hidden = true;
+    if (this._loadError) {
+      this._stateEl.replaceChildren(
+        h("div", { class: "error-state", role: "alert" },
+          h("strong", { text: "Home Kiosk didn't load" }),
+          h("p", { text: this._loadError }),
+          h("button", { type: "button", class: "btn primary", onclick: () => this._bootstrap() }, icon("refresh"), "Try again"),
+        ),
+      );
+      return;
+    }
+    this._stateEl.replaceChildren(
+      h("div", { class: "skeleton", "aria-busy": "true", "aria-label": "Loading Home Kiosk" },
+        h("div", { class: "bone tall" }),
+        h("div", { class: "bone", style: "width: 40%" }),
+        h("div", { class: "bone tall" }),
+        h("div", { class: "bone tall" }),
+      ),
+    );
   }
 
   async _send(msg) {
@@ -326,11 +1307,20 @@ class HomeKioskPanel extends HTMLElement {
   async _bootstrap() {
     if (!this._hass || this._loading) return;
     this._loading = true;
+    this._loadError = "";
+    if (!this._snapshot) this._renderState();
     try {
       await this._loadAll();
       await this._subscribe();
     } catch (err) {
-      this._setStatus(err && err.message ? err.message : "Could not load Home Kiosk.", true);
+      const text = err && err.message ? err.message : "Could not load Home Kiosk.";
+      this._setLive(false);
+      if (this._snapshot) {
+        this._setStatus(text, true);
+      } else {
+        this._loadError = text;
+        this._renderState();
+      }
     } finally {
       this._loading = false;
     }
@@ -346,8 +1336,10 @@ class HomeKioskPanel extends HTMLElement {
     this._snapshot = snap;
     this._rejections = (status && status.rejections) || {};
     this._writerIds = new Set((writers && writers.user_ids) || []);
+    this._writerDraft = null;
     this._tvUserId = (writers && typeof writers.tv_user_id === "string") ? writers.tv_user_id : null;
     this._users = Array.isArray(users) ? users : [];
+    this._renderState();
     this._render();
   }
 
@@ -360,6 +1352,7 @@ class HomeKioskPanel extends HTMLElement {
     this._unsub = await this._hass.connection.subscribeMessage(
       (event) => {
         if (event && event.ended) {
+          this._setLive(false, "Reloaded");
           this._setStatus("Home Kiosk reloaded; click Refresh.", false);
           return;
         }
@@ -378,6 +1371,7 @@ class HomeKioskPanel extends HTMLElement {
         epoch: this._snapshot.epoch,
       },
     );
+    this._setLive(true);
   }
 
   _applyChanges(revision, changes) {
@@ -431,25 +1425,365 @@ class HomeKioskPanel extends HTMLElement {
     }
   }
 
-  _card(title, wide = false) {
-    const card = el("ha-card", wide ? "card wide" : "card");
-    card.appendChild(el("h2", null, title));
-    return card;
+  /* ---------- Render ---------- */
+
+  _liveDates() {
+    return (this._snapshot.family_dates || []).filter((d) => !d.deleted);
   }
 
   _render() {
-    if (!this._snapshot || !this._grid) return;
-    const cards = [
-      this._renderDatesCard(),
-      this._renderFestivalsCard(),
-      this._renderDietCard(),
-      this._renderDevicesCard(),
-      this._renderWritersCard(),
-      this._renderSyncCard(),
-      this._getPairCard(),
-    ];
-    this._grid.replaceChildren(...cards);
+    if (!this._snapshot || !this._panelEl) return;
+    const focusKey = this._focusKey();
+    this._renderUpcoming();
+    this._renderTabs();
+    let content;
+    if (this._tab === "displays") content = this._renderDisplays();
+    else if (this._tab === "festivals") content = this._renderFestivals();
+    else if (this._tab === "household") content = this._renderHousehold();
+    else content = this._renderDates();
+    this._panelEl.replaceChildren(content);
+    this._panelEl.setAttribute("aria-labelledby", `hk-tab-${this._tab}`);
+    this._restoreFocus(focusKey);
     this._syncPairPolling();
+  }
+
+  /** Remember which control had focus so a live update does not drop a keyboard user's place. */
+  _focusKey() {
+    const active = this.shadowRoot.activeElement;
+    return active && active.dataset ? active.dataset.fk || null : null;
+  }
+
+  _restoreFocus(key) {
+    if (!key) return;
+    const target = this.shadowRoot.querySelector(`[data-fk="${CSS.escape(key)}"]`);
+    if (target && this.shadowRoot.activeElement !== target) target.focus();
+  }
+
+  _setTab(id, focus = false) {
+    if (this._tab === id) return;
+    this._tab = id;
+    try {
+      if (globalThis.sessionStorage) sessionStorage.setItem("home-kiosk-tab", id);
+    } catch (_err) {
+      // Not remembered; fine.
+    }
+    this._render();
+    if (focus) {
+      const tab = this.shadowRoot.getElementById(`hk-tab-${id}`);
+      if (tab) tab.focus();
+    }
+  }
+
+  _renderTabs() {
+    const counts = {
+      dates: this._liveDates().length,
+      displays: (this._snapshot.devices || []).length,
+    };
+    const ids = TABS.map(([id]) => id);
+    const tabs = TABS.map(([id, label]) => {
+      const selected = this._tab === id;
+      return h("button", {
+        type: "button",
+        class: "tab",
+        role: "tab",
+        id: `hk-tab-${id}`,
+        "aria-selected": selected ? "true" : "false",
+        "aria-controls": "hk-panel",
+        tabindex: selected ? "0" : "-1",
+        onclick: () => this._setTab(id),
+        onkeydown: (e) => {
+          const i = ids.indexOf(id);
+          let next = null;
+          if (e.key === "ArrowRight") next = ids[(i + 1) % ids.length];
+          else if (e.key === "ArrowLeft") next = ids[(i - 1 + ids.length) % ids.length];
+          else if (e.key === "Home") next = ids[0];
+          else if (e.key === "End") next = ids[ids.length - 1];
+          if (next) {
+            e.preventDefault();
+            this._setTab(next, true);
+          }
+        },
+      }, label, id in counts ? h("span", { class: "count", text: counts[id] }) : null);
+    });
+    this._tabsEl.replaceChildren(...tabs);
+  }
+
+  _renderUpcoming() {
+    const today = new Date();
+    const next = upcomingDates(this._liveDates(), today);
+    this._upcoming.hidden = next.length === 0;
+    if (next.length === 0) {
+      this._upcoming.replaceChildren();
+      return;
+    }
+    this._upcoming.className = "upcoming";
+    this._upcoming.replaceChildren(
+      ...next.map(({ date, when, days }) => {
+        const milestone = milestoneText(date.kind, date.year, when.getFullYear());
+        return h("div", { class: days <= 7 ? "when soon" : "when" },
+          h("div", { class: "num" },
+            h("b", { text: when.getDate() }),
+            h("span", { text: MONTHS[when.getMonth()].slice(0, 3) }),
+          ),
+          h("div", { class: "who", text: date.name }),
+          h("div", { class: "what" },
+            h("span", { class: "count", text: countdownText(days) }),
+            `, ${milestone ? milestone.charAt(0).toLowerCase() + milestone.slice(1) : kindLabel(date.kind).toLowerCase()}`,
+          ),
+        );
+      }),
+    );
+  }
+
+  _section(title, hint, ...rest) {
+    return h("section", { class: "section" },
+      h("div", { class: "section-head" },
+        h("div", null, h("h2", { text: title }), hint ? h("p", { class: "hint", text: hint }) : null),
+      ),
+      ...rest,
+    );
+  }
+
+  /* ---------- Family dates ---------- */
+
+  _dateFields(prefix, values) {
+    const nameIn = h("input", {
+      type: "text",
+      maxLength: 60,
+      required: true,
+      value: values.name || "",
+      placeholder: "Who or what",
+      autocomplete: "off",
+      dataset: { fk: `${prefix}-name` },
+    });
+    const kindGroup = h("fieldset", { class: "segmented", role: "radiogroup", "aria-label": "Kind" });
+    for (const [k, label] of DATE_KINDS) {
+      kindGroup.appendChild(
+        h("label", { class: "choice" },
+          h("input", { type: "radio", name: `${prefix}-kind`, value: k, defaultChecked: (values.kind || "birthday") === k, dataset: { fk: `${prefix}-kind-${k}` } }),
+          label,
+        ),
+      );
+    }
+    const monthSel = options(h("select", { dataset: { fk: `${prefix}-month` } }), MONTHS.map((m, i) => [String(i + 1), m]));
+    // Default (not just current) values, so the add form's reset() returns to them.
+    monthSel.options[(values.month || new Date().getMonth() + 1) - 1].defaultSelected = true;
+    const dayIn = h("input", { type: "number", min: "1", max: "31", required: true, inputMode: "numeric", value: values.day ? String(values.day) : "", dataset: { fk: `${prefix}-day` } });
+    const yearIn = h("input", { type: "number", min: "1900", max: "2100", inputMode: "numeric", placeholder: "Year", value: values.year ? String(values.year) : "", dataset: { fk: `${prefix}-year` } });
+    const read = () => ({
+      name: nameIn.value.trim(),
+      kind: (kindGroup.querySelector("input:checked") || { value: "birthday" }).value,
+      month: Number(monthSel.value),
+      day: Number(dayIn.value),
+      year: yearIn.value.trim() ? Number(yearIn.value) : null,
+    });
+    const grid = h("div", { class: "date-form" },
+      h("label", { class: "field name-field" }, h("span", { class: "label", text: "Name" }), nameIn),
+      h("div", { class: "field kind-field" }, h("span", { class: "label", text: "Kind" }), kindGroup),
+      h("label", { class: "field" }, h("span", { class: "label", text: "Day" }), dayIn),
+      h("label", { class: "field" }, h("span", { class: "label", text: "Month" }), monthSel),
+      h("label", { class: "field" }, h("span", { class: "label" }, "Year ", h("span", { class: "opt", text: "(optional)" })), yearIn),
+    );
+    return { grid, read, nameIn };
+  }
+
+  _getAddPanel() {
+    if (this._addPanel) return this._addPanel;
+    const form = h("form", { class: "add-panel", "aria-label": "Add a family date" });
+    const { grid, read, nameIn } = this._dateFields("add", {});
+    const actions = h("div", { class: "form-actions span-all" },
+      h("button", { type: "submit", class: "btn primary", dataset: { fk: "add-submit" } }, "Add date"),
+      h("button", {
+        type: "button",
+        class: "btn quiet",
+        onclick: () => {
+          form.reset();
+          this._adding = false;
+          this._render();
+        },
+      }, "Cancel"),
+    );
+    grid.appendChild(actions);
+    form.appendChild(grid);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const dateObj = { id: uuid4(), ...read() };
+      if (await this._applyEdits([{ op: "upsert_date", date: dateObj }], "Date added.")) {
+        form.reset();
+        nameIn.focus();
+      }
+    });
+    this._addPanel = form;
+    return form;
+  }
+
+  _renderDates() {
+    const live = this._liveDates()
+      .slice()
+      .sort((a, b) => a.month - b.month || a.day - b.day || a.name.localeCompare(b.name));
+    const today = new Date();
+
+    const addBtn = h("button", {
+      type: "button",
+      class: "btn primary",
+      dataset: { fk: "add-open" },
+      onclick: () => {
+        this._adding = true;
+        this._render();
+        const first = this.shadowRoot.querySelector('[data-fk="add-name"]');
+        if (first) first.focus();
+      },
+    }, icon("plus"), "Add date");
+
+    const section = h("section", { class: "section" });
+    section.appendChild(
+      h("div", { class: "section-head" },
+        h("div", null,
+          h("h2", { text: "Family dates" }),
+          h("p", { class: "hint", text: "Birthdays and anniversaries repeat every year on the kiosk and in the Home Kiosk calendar." }),
+        ),
+        this._adding ? null : addBtn,
+      ),
+    );
+    if (this._adding) section.appendChild(this._getAddPanel());
+
+    if (live.length === 0) {
+      if (!this._adding) {
+        section.appendChild(
+          h("div", { class: "empty" },
+            h("strong", { text: "No family dates yet" }),
+            h("p", { text: "Add the first birthday or anniversary. Give a year and the kiosk shows the age or the number of years too." }),
+          ),
+        );
+      }
+      return h("div", { class: "stack" }, section);
+    }
+
+    let month = null;
+    let list = null;
+    for (const d of live) {
+      if (d.month !== month) {
+        month = d.month;
+        section.appendChild(h("h3", { class: "month", text: MONTHS[d.month - 1] || d.month }));
+        list = h("div", { class: "date-list" });
+        section.appendChild(list);
+      }
+      list.appendChild(this._editingDateId === d.id ? this._renderDateEdit(d) : this._renderDateRow(d, today));
+    }
+    return h("div", { class: "stack" }, section);
+  }
+
+  _renderDateRow(d, today) {
+    const when = nextOccurrence(d.month, d.day, today);
+    const days = daysUntil(when, today);
+    const milestone = milestoneText(d.kind, d.year, when.getFullYear());
+    const meta = [kindLabel(d.kind)];
+    if (d.year) meta.push(d.kind === "birthday" ? `born ${d.year}` : `since ${d.year}`);
+    return h("div", { class: "date-row" },
+      h("div", { class: "day", "aria-hidden": "true" },
+        h("b", { text: d.day }),
+        h("i", { class: d.kind }),
+      ),
+      h("div", null,
+        h("div", { class: "date-name", text: d.name }),
+        h("div", { class: "date-meta" },
+          h("span", { class: "sr-only", text: `${d.day} ${MONTHS[d.month - 1]}. ` }),
+          meta.join(", "),
+        ),
+      ),
+      h("div", { class: days <= 7 ? "date-count soon" : "date-count" },
+        countdownText(days),
+        milestone ? h("div", { text: milestone }) : null,
+      ),
+      h("div", { class: "row-actions" },
+        h("button", {
+          type: "button",
+          class: "icon-btn",
+          "aria-label": `Edit ${d.name}`,
+          title: "Edit",
+          dataset: { fk: `edit-${d.id}` },
+          onclick: () => {
+            this._editingDateId = d.id;
+            this._editDraft = null;
+            this._render();
+            const first = this.shadowRoot.querySelector(`[data-fk="e-${d.id}-name"]`);
+            if (first) first.focus();
+          },
+        }, icon("edit")),
+        h("button", {
+          type: "button",
+          class: "icon-btn danger",
+          "aria-label": `Delete ${d.name}`,
+          title: "Delete",
+          dataset: { fk: `del-${d.id}` },
+          onclick: async () => {
+            if (!globalThis.confirm(`Delete "${d.name}"?`)) return;
+            await this._applyEdits([{ op: "delete_date", id: d.id }], "Date deleted.");
+          },
+        }, icon("trash")),
+      ),
+    );
+  }
+
+  _renderDateEdit(d) {
+    const values = this._editDraft || d;
+    const { grid, read } = this._dateFields(`e-${d.id}`, values);
+    const form = h("form", { class: "date-row editing", "aria-label": `Edit ${d.name}` });
+    grid.addEventListener("input", () => {
+      this._editDraft = read();
+    });
+    grid.addEventListener("change", () => {
+      this._editDraft = read();
+    });
+    const cancel = () => {
+      this._editingDateId = null;
+      this._editDraft = null;
+      this._render();
+      const back = this.shadowRoot.querySelector(`[data-fk="edit-${d.id}"]`);
+      if (back) back.focus();
+    };
+    grid.appendChild(
+      h("div", { class: "form-actions span-all" },
+        h("button", { type: "submit", class: "btn primary", dataset: { fk: `e-${d.id}-save` } }, "Save"),
+        h("button", { type: "button", class: "btn quiet", onclick: cancel }, "Cancel"),
+      ),
+    );
+    form.style.display = "block";
+    form.appendChild(grid);
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") cancel();
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const ok = await this._applyEdits([
+        { op: "upsert_date", date: { id: d.id, ...read() } },
+      ], "Date updated.");
+      if (ok) {
+        this._editingDateId = null;
+        this._editDraft = null;
+        this._render();
+      }
+    });
+    return form;
+  }
+
+  /* ---------- Displays and pairing ---------- */
+
+  _renderDisplays() {
+    const devices = this._snapshot.devices || [];
+    const parts = [this._getPairCard()];
+    if (devices.length === 0) {
+      parts.push(
+        h("section", { class: "section" },
+          h("div", { class: "empty" },
+            h("strong", { text: "No displays yet" }),
+            h("p", { text: "The kiosk appears here once it connects to Home Assistant. Pair a TV with the code it shows." }),
+          ),
+        ),
+      );
+    }
+    for (const d of devices) parts.push(this._renderDevice(d));
+    return h("div", { class: "stack" }, ...parts);
   }
 
   _pairErrorText(err) {
@@ -460,7 +1794,7 @@ class HomeKioskPanel extends HTMLElement {
 
   _syncPairPolling() {
     const visible = !document.hidden;
-    if (this.isConnected && this._hass && this._pairCard && visible) {
+    if (this.isConnected && this._hass && this._pairCard && this._tab === "displays" && visible) {
       if (!this._pairTimer) {
         this._pairTimer = setInterval(() => this._refreshPending(), PAIR_POLL_MS);
         this._refreshPending();
@@ -483,16 +1817,18 @@ class HomeKioskPanel extends HTMLElement {
     try {
       const res = await this._send({ type: "home_kiosk/pair_pending" });
       const pending = (res && res.pending) || [];
-      this._pairCount.textContent =
+      this._pairCount.replaceChildren(
         pending.length === 0
           ? "No displays are waiting."
-          : `${pending.length} display${pending.length === 1 ? " is" : "s are"} waiting.`;
-      const rows = pending.map((p) => {
-        const row = el("div", "item");
-        row.appendChild(el("span", "item-title", String(p.remote)));
-        row.appendChild(el("span", "item-sub", `${Number(p.age_s)} s ago`));
-        return row;
-      });
+          : h("span", { class: "n", text: `${pending.length} display${pending.length === 1 ? " is" : "s are"} waiting.` }),
+      );
+      this._pairCancel.hidden = pending.length === 0;
+      const rows = pending.map((p) =>
+        h("div", { class: "waiting-item" },
+          h("span", { class: "dot" }),
+          h("span", { text: String(p.remote) }),
+          h("span", { class: "age", text: `${Number(p.age_s)} s ago` }),
+        ));
       this._pairList.replaceChildren(...rows);
     } catch (err) {
       this._pairCount.textContent = this._pairErrorText(err);
@@ -503,335 +1839,150 @@ class HomeKioskPanel extends HTMLElement {
 
   _getPairCard() {
     if (this._pairCard) return this._pairCard;
-    const card = this._card("Pair a display");
-    card.appendChild(
-      el("p", "muted", "Open Home Kiosk on the TV, then type the 6-digit code it shows. The TV must be on this network."),
-    );
-    this._pairCount = el("p", "muted", "Checking for waiting displays...");
-    this._pairList = el("div", "list");
-    card.append(this._pairCount, this._pairList);
-
-    const form = el("div", "form-grid");
-    form.style.marginTop = "12px";
-    const codeLbl = el("label", "field", "Code");
-    const code = el("input");
-    code.type = "text";
+    const msg = h("p", { class: "pair-msg", role: "status", "aria-live": "polite" });
+    const showMsg = (text, kind) => {
+      msg.textContent = text;
+      msg.className = `pair-msg ${kind || ""}`;
+    };
+    const code = h("input", {
+      type: "text",
+      class: "code",
+      maxLength: 6,
+      autocomplete: "off",
+      placeholder: "000000",
+      "aria-label": "6-digit code",
+      dataset: { fk: "pair-code" },
+    });
     code.setAttribute("inputmode", "numeric");
     code.setAttribute("pattern", "[0-9]{6}");
-    code.maxLength = 6;
-    code.autocomplete = "off";
-    codeLbl.appendChild(code);
-    const nameLbl = el("label", "field", "Name");
-    const name = el("input");
-    name.type = "text";
-    name.maxLength = 40;
-    name.value = PAIR_DEFAULT_NAME;
-    nameLbl.appendChild(name);
-    form.append(codeLbl, nameLbl);
-    card.appendChild(form);
-
-    const actions = el("div", "row");
-    const pairBtn = el("button", null, "Pair");
-    pairBtn.type = "button";
-    pairBtn.addEventListener("click", async () => {
+    code.addEventListener("input", () => {
+      const digits = code.value.replace(/\D/g, "").slice(0, 6);
+      if (digits !== code.value) code.value = digits;
+      if (msg.classList.contains("bad")) showMsg("");
+    });
+    const name = h("input", { type: "text", maxLength: 40, value: PAIR_DEFAULT_NAME, "aria-label": "Display name", dataset: { fk: "pair-name" } });
+    const pairBtn = h("button", { type: "submit", class: "btn primary", dataset: { fk: "pair-submit" } }, "Pair display");
+    // noValidate: the panel's own messages explain a bad code or name, not the browser's bubble.
+    const form = h("form", { class: "pair-form", "aria-label": "Pair a display", noValidate: true },
+      h("div", { class: "pair-fields" },
+        h("label", { class: "field" }, h("span", { class: "label", text: "Code" }), code),
+        h("label", { class: "field" }, h("span", { class: "label", text: "Name" }), name),
+      ),
+      h("div", { class: "form-actions" }, pairBtn),
+      msg,
+    );
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
       const value = code.value.trim();
       const label = name.value.trim();
       if (!/^[0-9]{6}$/.test(value)) {
-        this._setStatus("Enter the 6-digit code shown on the TV.", true);
+        showMsg("Enter the 6-digit code shown on the TV.", "bad");
+        code.focus();
         return;
       }
       if (label.length < 1 || label.length > 40) {
-        this._setStatus("Give the display a name of 1 to 40 characters.", true);
+        showMsg("Give the display a name of 1 to 40 characters.", "bad");
+        name.focus();
         return;
       }
       code.value = "";
+      pairBtn.disabled = true;
       try {
         const res = await this._send({ type: "home_kiosk/pair_approve", code: value, name: label });
-        this._setStatus(`Paired ${(res && res.name) || label}.`, false);
+        const paired = (res && res.name) || label;
+        showMsg(`Paired ${paired}.`, "good");
+        this._setStatus(`Paired ${paired}.`, false);
         name.value = PAIR_DEFAULT_NAME;
         this._refreshPending();
       } catch (err) {
-        this._setStatus(this._pairErrorText(err), true);
+        showMsg(this._pairErrorText(err), "bad");
+        code.focus();
+      } finally {
+        pairBtn.disabled = false;
       }
     });
-    const cancelBtn = el("button", "secondary", "Cancel all");
-    cancelBtn.type = "button";
-    cancelBtn.addEventListener("click", async () => {
-      try {
-        await this._send({ type: "home_kiosk/pair_cancel_all" });
-        this._setStatus("All waiting displays cancelled.", false);
-        this._refreshPending();
-      } catch (err) {
-        this._setStatus(this._pairErrorText(err), true);
-      }
-    });
-    actions.append(pairBtn, cancelBtn);
-    card.appendChild(actions);
+
+    this._pairCount = h("span", { text: "Checking for waiting displays..." });
+    this._pairCancel = h("button", {
+      type: "button",
+      class: "btn quiet",
+      hidden: true,
+      onclick: async () => {
+        try {
+          await this._send({ type: "home_kiosk/pair_cancel_all" });
+          this._setStatus("All waiting displays cancelled.", false);
+          this._refreshPending();
+        } catch (err) {
+          showMsg(this._pairErrorText(err), "bad");
+        }
+      },
+    }, "Cancel all");
+    this._pairList = h("div", { class: "list" });
+
+    const card = h("section", { class: "section", "aria-labelledby": "hk-pair-title" },
+      h("div", { class: "pair" },
+        h("div", null,
+          h("h2", { id: "hk-pair-title", text: "Pair a display" }),
+          h("ol", { class: "steps" },
+            h("li", { text: "Open Home Kiosk on the TV. It must be on this network." }),
+            h("li", { text: "Type the 6-digit code the TV shows." }),
+            h("li", { text: "Name the display and pair it. The TV then shows Home." }),
+          ),
+        ),
+        form,
+      ),
+      h("div", { class: "waiting" },
+        h("div", { class: "waiting-head" }, this._pairCount, this._pairCancel),
+        this._pairList,
+      ),
+    );
     this._pairCard = card;
     return card;
   }
 
-  _renderDatesCard() {
-    const card = this._card("Family dates", true);
-    const live = (this._snapshot.family_dates || [])
-      .filter((d) => !d.deleted)
-      .slice()
-      .sort((a, b) => a.month - b.month || a.day - b.day || a.name.localeCompare(b.name));
-
-    const addForm = document.createElement("form");
-    const fields = el("div", "form-grid");
-    const nameIn = el("input");
-    nameIn.placeholder = "Name";
-    nameIn.maxLength = 60;
-    nameIn.required = true;
-    const kindSel = el("select");
-    for (const [k, label] of [["birthday", "Birthday"], ["anniversary", "Anniversary"], ["other", "Other"]]) {
-      const opt = el("option", null, label);
-      opt.value = k;
-      kindSel.appendChild(opt);
-    }
-    const monthSel = el("select");
-    MONTHS.forEach((m, i) => {
-      const opt = el("option", null, m);
-      opt.value = String(i + 1);
-      monthSel.appendChild(opt);
+  _renderDevice(d) {
+    const settings = d.settings || {};
+    const isKiosk = d.kind === "kiosk";
+    const nameIn = h("input", {
+      type: "text",
+      class: "name-input",
+      maxLength: 40,
+      value: d.name,
+      "aria-label": "Display name",
+      dataset: { fk: `dev-${d.device_id}-name` },
     });
-    const dayIn = el("input");
-    dayIn.type = "number";
-    dayIn.min = "1";
-    dayIn.max = "31";
-    dayIn.placeholder = "Day";
-    dayIn.required = true;
-    const yearIn = el("input");
-    yearIn.type = "number";
-    yearIn.min = "1900";
-    yearIn.max = "2100";
-    yearIn.placeholder = "Year (opt)";
-    const addBtn = el("button", null, "Add date");
-    addBtn.type = "submit";
-    fields.append(nameIn, kindSel, monthSel, dayIn, yearIn, addBtn);
-    addForm.appendChild(fields);
-    addForm.addEventListener("submit", async (e) => {
+    const renameBtn = h("button", { type: "submit", class: "btn quiet", hidden: true, dataset: { fk: `dev-${d.device_id}-rename` } }, "Rename");
+    nameIn.addEventListener("input", () => {
+      renameBtn.hidden = nameIn.value.trim() === d.name || nameIn.value.trim() === "";
+    });
+    const rename = h("form", { class: "rename" }, nameIn, renameBtn);
+    rename.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const dateObj = {
-        id: uuid4(),
-        name: nameIn.value.trim(),
-        kind: kindSel.value,
-        month: Number(monthSel.value),
-        day: Number(dayIn.value),
-        year: yearIn.value.trim() ? Number(yearIn.value) : null,
-      };
-      if (await this._applyEdits([{ op: "upsert_date", date: dateObj }], "Date added.")) {
-        addForm.reset();
+      try {
+        await this._send({
+          type: "home_kiosk/rename_device",
+          device_id: d.device_id,
+          name: nameIn.value.trim(),
+        });
+        renameBtn.hidden = true;
+        this._setStatus("Device renamed.", false);
+      } catch (err) {
+        this._setStatus(err && err.message ? err.message : "Rename failed.", true);
       }
     });
-    card.appendChild(addForm);
 
-    const list = el("div", "list");
-    if (live.length === 0) {
-      list.appendChild(el("p", "muted", "No family dates yet."));
-    }
-    for (const d of live) {
-      const row = el("div", "item");
-      if (this._editingDateId === d.id) {
-        const editRow = el("div", "form-grid");
-        editRow.style.width = "100%";
-        const en = el("input");
-        en.value = d.name;
-        en.maxLength = 60;
-        const ek = el("select");
-        for (const [k, label] of [["birthday", "Birthday"], ["anniversary", "Anniversary"], ["other", "Other"]]) {
-          const opt = el("option", null, label);
-          opt.value = k;
-          ek.appendChild(opt);
-        }
-        ek.value = d.kind;
-        const em = el("select");
-        MONTHS.forEach((m, i) => {
-          const opt = el("option", null, m);
-          opt.value = String(i + 1);
-          em.appendChild(opt);
-        });
-        em.value = String(d.month);
-        const ed = el("input");
-        ed.type = "number";
-        ed.min = "1";
-        ed.max = "31";
-        ed.value = String(d.day);
-        const ey = el("input");
-        ey.type = "number";
-        ey.min = "1900";
-        ey.max = "2100";
-        ey.placeholder = "Year (opt)";
-        ey.value = d.year ? String(d.year) : "";
-        const saveBtn = el("button", null, "Save");
-        saveBtn.type = "button";
-        saveBtn.addEventListener("click", async () => {
-          const ok = await this._applyEdits([
-            {
-              op: "upsert_date",
-              date: {
-                id: d.id,
-                name: en.value.trim(),
-                kind: ek.value,
-                month: Number(em.value),
-                day: Number(ed.value),
-                year: ey.value.trim() ? Number(ey.value) : null,
-              },
-            },
-          ], "Date updated.");
-          if (ok) {
-            this._editingDateId = null;
-            this._render();
-          }
-        });
-        const cancelBtn = el("button", "secondary", "Cancel");
-        cancelBtn.type = "button";
-        cancelBtn.addEventListener("click", () => {
-          this._editingDateId = null;
-          this._render();
-        });
-        editRow.append(en, ek, em, ed, ey, saveBtn, cancelBtn);
-        row.appendChild(editRow);
-      } else {
-        const main = el("div", "item-main");
-        main.appendChild(el("div", "item-title", d.name));
-        const yearPart = d.year ? ` ${d.year}` : "";
-        const sub = `${d.day} ${MONTHS[d.month - 1] || d.month}${yearPart} · ${d.kind}`;
-        main.appendChild(el("div", "item-sub", sub));
-        const actions = el("div", "row");
-        const editBtn = el("button", "secondary", "Edit");
-        editBtn.type = "button";
-        editBtn.addEventListener("click", () => {
-          this._editingDateId = d.id;
-          this._render();
-        });
-        const delBtn = el("button", "danger", "Delete");
-        delBtn.type = "button";
-        delBtn.addEventListener("click", async () => {
-          if (!globalThis.confirm(`Delete "${d.name}"?`)) return;
-          await this._applyEdits([{ op: "delete_date", id: d.id }], "Date deleted.");
-        });
-        actions.append(editBtn, delBtn);
-        row.append(main, actions);
-      }
-      list.appendChild(row);
-    }
-    card.appendChild(list);
-    return card;
-  }
+    const seen = d.last_seen ? `seen ${relativeTime(d.last_seen, new Date())}` : "never seen";
+    const meta = h("div", { class: "device-meta" },
+      h("span", { class: "tag", text: isKiosk ? "Kiosk" : "TV" }),
+      d.app_version ? `app ${d.app_version}, ` : "",
+      h("span", { title: d.last_seen ? new Date(d.last_seen).toLocaleString() : "", text: seen }),
+    );
 
-  _toggleValue(scope, id, fallback) {
-    const toggles = this._snapshot.toggles || {};
-    if (scope === "art_all") {
-      return toggles.art_all ? Boolean(toggles.art_all.on) : fallback;
-    }
-    const bucket = toggles[scope] || {};
-    return id in bucket ? Boolean(bucket[id].on) : fallback;
-  }
-
-  _renderFestivalsCard() {
-    const card = this._card("Festivals and holidays");
-    const globalLabel = el("label", "check");
-    const globalCheck = el("input");
-    globalCheck.type = "checkbox";
-    globalCheck.checked = this._toggleValue("art_all", null, true);
-    globalCheck.addEventListener("change", () => {
-      this._applyEdits([{ op: "set_toggle", scope: "art_all", on: globalCheck.checked }]);
-    });
-    globalLabel.append(globalCheck, el("span", null, "Festival art on Home"));
-    card.appendChild(globalLabel);
-
-    const catalogue = this._snapshot.catalogue || [];
-    const list = el("div", "list");
-    if (catalogue.length === 0) {
-      list.appendChild(el("p", "muted", "No festivals published yet. They appear after a kiosk connects."));
-    }
-    for (const item of catalogue) {
-      const row = el("div", "item");
-      const info = el("div", "item-main");
-      info.appendChild(el("div", "item-title", item.label_en));
-      info.appendChild(el("div", "item-sub", item.kind));
-
-      const controls = el("div", "row");
-      const showLbl = el("label", "check");
-      const showCb = el("input");
-      showCb.type = "checkbox";
-      showCb.checked = this._toggleValue(item.kind, item.id, Boolean(item.default_on));
-      showCb.addEventListener("change", () => {
-        this._applyEdits([{ op: "set_toggle", scope: item.kind, id: item.id, on: showCb.checked }]);
-      });
-      showLbl.append(showCb, el("span", null, "Show on Home"));
-
-      const artLbl = el("label", "check");
-      const artCb = el("input");
-      artCb.type = "checkbox";
-      artCb.checked = this._toggleValue("art", item.id, true);
-      artCb.addEventListener("change", () => {
-        this._applyEdits([{ op: "set_toggle", scope: "art", id: item.id, on: artCb.checked }]);
-      });
-      artLbl.append(artCb, el("span", null, "Art"));
-
-      controls.append(showLbl, artLbl);
-      row.append(info, controls);
-      list.appendChild(row);
-    }
-    card.appendChild(list);
-    return card;
-  }
-
-  _renderDietCard() {
-    const card = this._card("Diet");
-    const field = el("label", "field");
-    field.appendChild(el("span", null, "Household diet preference"));
-    const select = el("select");
-    for (const [val, label] of DIET_LABELS) {
-      const opt = el("option", null, label);
-      opt.value = val;
-      select.appendChild(opt);
-    }
-    select.value = (this._snapshot.diet && this._snapshot.diet.value) || "not_set";
-    select.addEventListener("change", () => {
-      this._applyEdits([{ op: "set_diet", value: select.value }], "Diet updated.");
-    });
-    field.appendChild(select);
-    card.appendChild(field);
-    return card;
-  }
-
-  _renderDevicesCard() {
-    const card = this._card("Devices", true);
-    const devices = this._snapshot.devices || [];
-    const list = el("div", "list");
-    if (devices.length === 0) {
-      list.appendChild(el("p", "muted", "No displays registered yet."));
-    }
-    for (const d of devices) {
-      const box = el("div", "device-card");
-      const top = el("div", "row");
-      const nameIn = el("input");
-      nameIn.value = d.name;
-      nameIn.maxLength = 40;
-      const renameBtn = el("button", "secondary", "Rename");
-      renameBtn.type = "button";
-      renameBtn.addEventListener("click", async () => {
-        try {
-          await this._send({
-            type: "home_kiosk/rename_device",
-            device_id: d.device_id,
-            name: nameIn.value.trim(),
-          });
-          this._setStatus("Device renamed.", false);
-        } catch (err) {
-          this._setStatus(err && err.message ? err.message : "Rename failed.", true);
-        }
-      });
-      const kindBadge = el("span", "badge", d.kind === "kiosk" ? "Kiosk" : "TV");
-      const verBadge = el("span", "badge", d.app_version ? `v${d.app_version}` : "no version");
-      const seenText = d.last_seen ? `Last seen: ${new Date(d.last_seen).toLocaleString()}` : "Never seen";
-      const removeBtn = el("button", "danger", "Remove");
-      removeBtn.type = "button";
-      removeBtn.addEventListener("click", async () => {
+    const removeBtn = h("button", {
+      type: "button",
+      class: "btn danger-text",
+      dataset: { fk: `dev-${d.device_id}-remove` },
+      onclick: async () => {
         if (!globalThis.confirm(`Remove "${d.name}"?`)) return;
         try {
           await this._send({ type: "home_kiosk/remove_device", device_id: d.device_id });
@@ -839,106 +1990,104 @@ class HomeKioskPanel extends HTMLElement {
         } catch (err) {
           this._setStatus(err && err.message ? err.message : "Remove failed.", true);
         }
-      });
-      top.append(nameIn, renameBtn, kindBadge, verBadge, removeBtn);
-      box.append(top, el("div", "item-sub", seenText));
+      },
+    }, "Remove");
 
-      const settings = d.settings || {};
-      const controls = el("div", "form-grid");
-      if (d.kind === "kiosk") {
-        const intField = el("label", "field");
-        intField.appendChild(el("span", null, "Photo interval"));
-        const intSel = el("select");
-        for (const [val, label] of PHOTO_INTERVALS) {
-          const opt = el("option", null, label);
-          opt.value = val;
-          intSel.appendChild(opt);
-        }
-        intSel.value = settings.photo_interval || "DAILY";
-        intSel.addEventListener("change", () => {
-          this._saveDeviceSetting(d.device_id, { photo_interval: intSel.value });
-        });
-        intField.appendChild(intSel);
-        controls.appendChild(intField);
+    const head = h("div", { class: "device-head" },
+      h("div", { class: "device-icon" }, icon(isKiosk ? "tablet" : "tv")),
+      h("div", { class: "device-title" }, rename, meta),
+      removeBtn,
+    );
 
-        const startField = el("label", "field");
-        startField.appendChild(el("span", null, "Night starts"));
-        const startIn = el("input");
-        startIn.type = "time";
-        startIn.value = settings.night_start || "23:00";
-        startIn.addEventListener("change", () => {
-          this._saveDeviceSetting(d.device_id, { night_start: startIn.value });
-        });
-        startField.appendChild(startIn);
+    const save = (partial) => this._saveDeviceSetting(d.device_id, partial);
+    const fk = (k) => ({ fk: `dev-${d.device_id}-${k}` });
+    const body = h("div", { class: "settings" });
+    if (isKiosk) {
+      const intSel = options(h("select", { dataset: fk("interval") }), PHOTO_INTERVALS, settings.photo_interval || "DAILY");
+      intSel.addEventListener("change", () => save({ photo_interval: intSel.value }));
+      const startIn = h("input", { type: "time", value: settings.night_start || "23:00", "aria-label": "Night starts", dataset: fk("night-start") });
+      startIn.addEventListener("change", () => save({ night_start: startIn.value }));
+      const endIn = h("input", { type: "time", value: settings.night_end || "06:00", "aria-label": "Night ends", dataset: fk("night-end") });
+      endIn.addEventListener("change", () => save({ night_end: endIn.value }));
 
-        const endField = el("label", "field");
-        endField.appendChild(el("span", null, "Night ends"));
-        const endIn = el("input");
-        endIn.type = "time";
-        endIn.value = settings.night_end || "06:00";
-        endIn.addEventListener("change", () => {
-          this._saveDeviceSetting(d.device_id, { night_end: endIn.value });
+      const corner = h("fieldset", { class: "segmented", role: "radiogroup", "aria-label": "Mic button corner" });
+      for (const [val, label] of MIC_CORNERS) {
+        const radio = h("input", { type: "radio", name: `mic-${d.device_id}`, value: val, checked: (settings.mic_corner || "RIGHT") === val, dataset: fk(`mic-${val}`) });
+        radio.addEventListener("change", () => {
+          if (radio.checked) save({ mic_corner: val });
         });
-        endField.appendChild(endIn);
-
-        const cornerField = el("label", "field");
-        cornerField.appendChild(el("span", null, "Mic corner"));
-        const cornerSel = el("select");
-        for (const [val, label] of MIC_CORNERS) {
-          const opt = el("option", null, label);
-          opt.value = val;
-          cornerSel.appendChild(opt);
-        }
-        cornerSel.value = settings.mic_corner || "RIGHT";
-        cornerSel.addEventListener("change", () => {
-          this._saveDeviceSetting(d.device_id, { mic_corner: cornerSel.value });
-        });
-        cornerField.appendChild(cornerSel);
-
-        const voiceLbl = el("label", "check");
-        const voiceCb = el("input");
-        voiceCb.type = "checkbox";
-        voiceCb.checked = Boolean(settings.voice_enabled);
-        voiceCb.addEventListener("change", () => {
-          this._saveDeviceSetting(d.device_id, { voice_enabled: voiceCb.checked });
-        });
-        voiceLbl.append(voiceCb, el("span", null, "Voice assistant"));
-
-        controls.append(startField, endField, cornerField, voiceLbl);
-      } else if (d.kind === "tv") {
-        const styleField = el("label", "field");
-        styleField.appendChild(el("span", null, "Background style"));
-        const styleSel = el("select");
-        for (const [val, label] of BACKGROUND_STYLES) {
-          const opt = el("option", null, label);
-          opt.value = val;
-          styleSel.appendChild(opt);
-        }
-        styleSel.value = settings.background_style || "ATMOSPHERIC";
-        styleSel.addEventListener("change", () => {
-          this._saveDeviceSetting(d.device_id, { background_style: styleSel.value });
-        });
-        styleField.appendChild(styleSel);
-
-        const weatherField = el("label", "field");
-        weatherField.appendChild(el("span", null, "Weather entity"));
-        const weatherIn = el("input");
-        weatherIn.type = "text";
-        weatherIn.maxLength = WEATHER_ENTITY_MAX;
-        weatherIn.placeholder = "weather.home";
-        weatherIn.value = typeof settings.weather_entity === "string" ? settings.weather_entity : "weather.home";
-        weatherIn.addEventListener("change", () => {
-          this._saveDeviceSetting(d.device_id, { weather_entity: weatherIn.value.trim() });
-        });
-        weatherField.appendChild(weatherIn);
-        controls.append(styleField, weatherField);
+        corner.appendChild(h("label", { class: "choice" }, radio, label));
       }
+      const voice = h("input", { type: "checkbox", class: "switch", role: "switch", checked: Boolean(settings.voice_enabled), dataset: fk("voice") });
+      voice.addEventListener("change", () => save({ voice_enabled: voice.checked }));
 
-      box.appendChild(controls);
-      list.appendChild(box);
+      body.append(
+        h("label", { class: "field" }, h("span", { class: "label", text: "New photo every" }), intSel),
+        h("div", { class: "field" },
+          h("span", { class: "label", text: "Night hours" }),
+          h("div", { class: "night" }, startIn, h("span", { text: "to" }), endIn),
+        ),
+        h("div", { class: "field" }, h("span", { class: "label", text: "Mic button" }), corner),
+        h("div", { class: "field" },
+          h("label", { class: "switch-row" },
+            h("span", { class: "label", text: "Voice assistant" }),
+            voice,
+          ),
+        ),
+      );
+    } else if (d.kind === "tv") {
+      const styleGroup = h("fieldset", { class: "swatches wide" }, h("legend", { text: "Background" }));
+      for (const [val, label] of BACKGROUND_STYLES) {
+        const radio = h("input", { type: "radio", name: `bg-${d.device_id}`, value: val, checked: (settings.background_style || "ATMOSPHERIC") === val, dataset: fk(`bg-${val}`) });
+        radio.addEventListener("change", () => {
+          if (radio.checked) save({ background_style: val });
+        });
+        styleGroup.appendChild(
+          h("label", { class: "swatch" },
+            radio,
+            h("span", { class: "art " + val, "aria-hidden": "true" }),
+            h("span", { class: "check", "aria-hidden": "true" }, icon("check")),
+            h("span", { class: "s-name", text: label }),
+          ),
+        );
+      }
+      const listId = `weather-${d.device_id}`;
+      const weatherIds = Object.keys((this._hass && this._hass.states) || {}).filter((id) => id.startsWith("weather.")).sort();
+      const datalist = h("datalist", { id: listId }, ...weatherIds.map((id) => h("option", { value: id })));
+      const weatherIn = h("input", {
+        type: "text",
+        maxLength: WEATHER_ENTITY_MAX,
+        placeholder: "weather.home",
+        value: typeof settings.weather_entity === "string" ? settings.weather_entity : "weather.home",
+        list: listId,
+        spellcheck: false,
+        dataset: fk("weather"),
+      });
+      weatherIn.setAttribute("list", listId);
+      const note = h("span", { class: "note" });
+      const checkWeather = () => {
+        const v = weatherIn.value.trim();
+        if (!v) {
+          note.textContent = "Empty: the TV shows no weather.";
+          note.className = "note";
+        } else if (this._hass && this._hass.states && !this._hass.states[v]) {
+          note.textContent = `${v} is not an entity in Home Assistant.`;
+          note.className = "note warn";
+        } else {
+          note.textContent = "The TV shows the weather from this entity.";
+          note.className = "note";
+        }
+      };
+      checkWeather();
+      weatherIn.addEventListener("input", checkWeather);
+      weatherIn.addEventListener("change", () => save({ weather_entity: weatherIn.value.trim() }));
+      body.append(
+        styleGroup,
+        h("label", { class: "field" }, h("span", { class: "label", text: "Weather" }), weatherIn, datalist, note),
+      );
     }
-    card.appendChild(list);
-    return card;
+
+    return h("section", { class: "section", "aria-label": d.name }, head, body.childElementCount ? body : null);
   }
 
   async _saveDeviceSetting(deviceId, partial) {
@@ -956,35 +2105,186 @@ class HomeKioskPanel extends HTMLElement {
     }
   }
 
+  /* ---------- Festivals ---------- */
+
+  _toggleValue(scope, id, fallback) {
+    const toggles = this._snapshot.toggles || {};
+    if (scope === "art_all") {
+      return toggles.art_all ? Boolean(toggles.art_all.on) : fallback;
+    }
+    const bucket = toggles[scope] || {};
+    return id in bucket ? Boolean(bucket[id].on) : fallback;
+  }
+
+  _renderFestivals() {
+    const master = h("input", { type: "checkbox", class: "switch", role: "switch", checked: this._toggleValue("art_all", null, true), dataset: { fk: "art-all" } });
+    master.addEventListener("change", () => {
+      this._applyEdits([{ op: "set_toggle", scope: "art_all", on: master.checked }]);
+    });
+    const masterCard = h("section", { class: "section" },
+      h("label", { class: "master" },
+        h("div", null,
+          h("h2", { text: "Festival art on Home" }),
+          h("p", { class: "hint", text: "On a festival day the kiosk Home screen shows its artwork. Turn this off to hide all festival art." }),
+        ),
+        master,
+      ),
+    );
+
+    const catalogue = this._snapshot.catalogue || [];
+    const listCard = h("section", { class: "section" },
+      h("div", { class: "section-head" },
+        h("div", null,
+          h("h2", { text: "Festivals and holidays" }),
+          h("p", { class: "hint", text: "Choose which ones appear on Home, and which show artwork." }),
+        ),
+      ),
+    );
+    if (catalogue.length === 0) {
+      listCard.appendChild(
+        h("div", { class: "empty" },
+          h("strong", { text: "No festivals yet" }),
+          h("p", { text: "The kiosk publishes its festival list when it first connects. Open Home Kiosk on the kiosk, then come back." }),
+        ),
+      );
+      return h("div", { class: "stack" }, masterCard, listCard);
+    }
+
+    const search = h("input", {
+      type: "search",
+      placeholder: "Find a festival",
+      "aria-label": "Find a festival",
+      value: this._festQuery,
+      dataset: { fk: "fest-search" },
+    });
+    const tableWrap = h("div");
+    const drawTable = () => {
+      const q = this._festQuery.trim().toLowerCase();
+      const shown = catalogue.filter((item) => !q || String(item.label_en).toLowerCase().includes(q));
+      if (shown.length === 0) {
+        tableWrap.replaceChildren(h("p", { class: "hint", text: `Nothing matches "${this._festQuery.trim()}".` }));
+        return;
+      }
+      const table = h("table", { class: "fest-table" },
+        h("thead", null, h("tr", null,
+          h("th", { scope: "col", text: "Name" }),
+          h("th", { scope: "col", class: "col", text: "On Home" }),
+          h("th", { scope: "col", class: "col", text: "Art" }),
+        )),
+      );
+      const tbody = h("tbody");
+      const kinds = [...new Set(shown.map((i) => i.kind))];
+      for (const kind of kinds) {
+        if (kinds.length > 1) {
+          const title = kind === "festival" ? "Festivals" : kind === "holiday" ? "Holidays" : String(kind);
+          tbody.appendChild(h("tr", null, h("th", { scope: "rowgroup", colSpan: 3, class: "group-title", text: title })));
+        }
+        for (const item of shown.filter((i) => i.kind === kind)) {
+          const showCb = h("input", {
+            type: "checkbox",
+            class: "switch",
+            role: "switch",
+            "aria-label": `Show ${item.label_en} on Home`,
+            checked: this._toggleValue(item.kind, item.id, Boolean(item.default_on)),
+            dataset: { fk: `show-${item.id}` },
+          });
+          showCb.addEventListener("change", () => {
+            this._applyEdits([{ op: "set_toggle", scope: item.kind, id: item.id, on: showCb.checked }]);
+          });
+          const artCb = h("input", {
+            type: "checkbox",
+            class: "switch",
+            role: "switch",
+            "aria-label": `Art for ${item.label_en}`,
+            checked: this._toggleValue("art", item.id, true),
+            dataset: { fk: `art-${item.id}` },
+          });
+          artCb.addEventListener("change", () => {
+            this._applyEdits([{ op: "set_toggle", scope: "art", id: item.id, on: artCb.checked }]);
+          });
+          tbody.appendChild(h("tr", null,
+            h("td", { text: item.label_en }),
+            h("td", { class: "col" }, showCb),
+            h("td", { class: "col" }, artCb),
+          ));
+        }
+      }
+      table.appendChild(tbody);
+      tableWrap.replaceChildren(table);
+    };
+    search.addEventListener("input", () => {
+      this._festQuery = search.value;
+      drawTable();
+    });
+    drawTable();
+    listCard.append(
+      h("div", { class: "toolbar" }, h("label", { class: "search" }, icon("search"), search)),
+      tableWrap,
+    );
+    return h("div", { class: "stack" }, masterCard, listCard);
+  }
+
+  /* ---------- Household ---------- */
+
+  _renderHousehold() {
+    return h("div", { class: "stack" },
+      h("div", { class: "two-col" }, this._renderDietCard(), this._renderSyncCard()),
+      this._renderWritersCard(),
+    );
+  }
+
+  _renderDietCard() {
+    const current = (this._snapshot.diet && this._snapshot.diet.value) || "not_set";
+    const group = h("fieldset", { class: "diet", role: "radiogroup", "aria-label": "Household diet" });
+    for (const [val, label] of DIET_LABELS) {
+      const radio = h("input", { type: "radio", name: "diet", value: val, checked: current === val, dataset: { fk: `diet-${val}` } });
+      radio.addEventListener("change", () => {
+        if (radio.checked) this._applyEdits([{ op: "set_diet", value: val }], "Diet updated.");
+      });
+      group.appendChild(h("label", { class: "choice" }, radio, label));
+    }
+    return this._section("Diet", "The household's food preference, shared with the kiosk.", group);
+  }
+
   _renderWritersCard() {
-    const card = this._card("Writers");
-    card.appendChild(el("p", "muted", "Administrators can always edit. Pick other active users allowed to change shared data."));
     // The Home Kiosk TV user can never be a writer (set_writers refuses it).
     const activeUsers = this._users.filter(
       (u) => u && u.is_active && !u.system_generated && u.id !== this._tvUserId,
     );
-    const selected = new Set([...this._writerIds].filter((id) => id !== this._tvUserId));
-    const list = el("div", "list");
+    if (!this._writerDraft) {
+      this._writerDraft = new Set([...this._writerIds].filter((id) => id !== this._tvUserId));
+    }
+    const selected = this._writerDraft;
+    const saved = new Set([...this._writerIds].filter((id) => id !== this._tvUserId));
+    const dirty = () => selected.size !== saved.size || [...selected].some((id) => !saved.has(id));
+
+    const saveBtn = h("button", { type: "button", class: "btn primary", dataset: { fk: "writers-save" } }, "Save writers");
+    const state = h("span", { class: "hint" });
+    const syncState = () => {
+      const changed = dirty();
+      saveBtn.disabled = !changed;
+      state.textContent = changed ? "Unsaved changes" : "";
+    };
+
+    const list = h("div", { class: "people" });
     if (activeUsers.length === 0) {
-      list.appendChild(el("p", "muted", "No user list returned."));
+      list.appendChild(h("p", { class: "hint", text: "No user list returned." }));
     }
     for (const user of activeUsers) {
-      const lbl = el("label", "check");
-      const cb = el("input");
-      cb.type = "checkbox";
-      cb.checked = selected.has(user.id);
+      const cb = h("input", { type: "checkbox", checked: selected.has(user.id), dataset: { fk: `writer-${user.id}` } });
       cb.addEventListener("change", () => {
         if (cb.checked) selected.add(user.id);
         else selected.delete(user.id);
+        syncState();
       });
-      const labelText = user.name ? `${user.name} (${user.id})` : user.id;
-      lbl.append(cb, el("span", null, labelText));
-      list.appendChild(lbl);
+      list.appendChild(
+        h("label", { class: "person" },
+          h("span", { class: "avatar", "aria-hidden": "true", text: initials(user.name) }),
+          h("span", null, user.name || user.id, h("span", { class: "pid", text: user.id })),
+          cb,
+        ),
+      );
     }
-    card.appendChild(list);
-    const saveBtn = el("button", null, "Save writers");
-    saveBtn.type = "button";
-    saveBtn.style.marginTop = "12px";
     saveBtn.addEventListener("click", async () => {
       try {
         const res = await this._send({
@@ -992,36 +2292,41 @@ class HomeKioskPanel extends HTMLElement {
           user_ids: Array.from(selected),
         });
         this._writerIds = new Set((res && res.user_ids) || []);
+        this._writerDraft = null;
         this._setStatus("Writers saved.", false);
+        this._render();
       } catch (err) {
         this._setStatus(err && err.message ? err.message : "Saving writers failed.", true);
       }
     });
-    card.appendChild(saveBtn);
-    return card;
+    syncState();
+    return this._section(
+      "Who can edit",
+      "Administrators can always edit. Pick other active users allowed to change shared data.",
+      list,
+      h("div", { class: "save-bar" }, saveBtn, state),
+    );
   }
 
   _renderSyncCard() {
-    const card = this._card("Sync status");
     const entries = Object.entries(this._rejections || {});
-    const list = el("div", "list");
+    let body;
     if (entries.length === 0) {
-      list.appendChild(el("p", "muted", "No refused edits recorded."));
+      body = h("p", { class: "hint", text: "No refused edits recorded." });
     } else {
       const userMap = new Map(this._users.map((u) => [u.id, u.name]));
-      for (const [uid, count] of entries) {
-        const row = el("div", "item");
-        const displayName = userMap.get(uid) ? `${userMap.get(uid)} (${uid})` : uid;
-        row.appendChild(el("span", "item-title", displayName));
-        row.appendChild(el("span", "badge", `${count} refused`));
-        list.appendChild(row);
-      }
+      body = h("div", { class: "refusals" },
+        ...entries.map(([uid, count]) =>
+          h("div", { class: "refusal" },
+            h("span", { text: userMap.get(uid) ? `${userMap.get(uid)} (${uid})` : uid }),
+            h("span", { class: "n", text: `${count} refused` }),
+          )),
+      );
     }
-    card.appendChild(list);
-    return card;
+    return this._section("Sync", entries.length ? "Edits refused, per user." : null, body);
   }
 }
 
-if (!customElements.get("home-kiosk-panel")) {
+if (typeof customElements !== "undefined" && !customElements.get("home-kiosk-panel")) {
   customElements.define("home-kiosk-panel", HomeKioskPanel);
 }

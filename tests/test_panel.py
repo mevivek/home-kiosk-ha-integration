@@ -110,3 +110,44 @@ def test_panel_writer_picker_leaves_out_the_tv_user():
     source = PANEL_JS.read_text(encoding="utf-8")
     assert "writers.tv_user_id" in source
     assert "u.id !== this._tvUserId" in source
+
+
+def test_panel_keeps_every_websocket_message():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    for command in (
+        "home_kiosk/snapshot",
+        "home_kiosk/sync_status",
+        "home_kiosk/writers",
+        "home_kiosk/subscribe",
+        "home_kiosk/apply",
+        "home_kiosk/rename_device",
+        "home_kiosk/remove_device",
+        "home_kiosk/device_settings",
+        "home_kiosk/set_writers",
+        "config/auth/list",
+    ):
+        assert f'"{command}"' in source, command
+    for op in ("upsert_date", "delete_date", "set_toggle", "set_diet"):
+        assert f'op: "{op}"' in source, op
+    for setting in (
+        "photo_interval",
+        "night_start",
+        "night_end",
+        "mic_corner",
+        "voice_enabled",
+        "background_style",
+        "weather_entity",
+    ):
+        assert f"{setting}:" in source, setting
+
+
+def test_panel_opens_the_sidebar_on_phones():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "set narrow(" in source
+    assert '"hass-toggle-menu"' in source
+    assert "composed: true" in source
+
+
+def test_panel_pair_polling_only_on_displays_tab():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert 'this._tab === "displays"' in source
