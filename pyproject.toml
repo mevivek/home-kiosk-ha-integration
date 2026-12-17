@@ -1,6 +1,6 @@
 [project]
 name = "home-kiosk-ha-integration"
-version = "0.4.2"
+version = "0.4.3"
 description = "Home Kiosk custom integration for Home Assistant"
 license = "MIT"
 requires-python = ">=3.14.2"

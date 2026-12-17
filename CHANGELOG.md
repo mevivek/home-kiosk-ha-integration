@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.4.3
 
+Notify entities
 - Each kiosk and TV has a `notify` entity named after it, so Home Assistant's **Send a notification message** action (`notify.send_message`) sends it a Home Kiosk message. The message shows for one hour and is not spoken; a title is put in front (`Title: message`) within the 200-character limit. Sending to several displays makes one message per display. Only administrators, users allowed to edit Home Kiosk and automations may send; others are refused with a fixed message. Message text is never logged.
+
+Compatibility
+- No WebSocket or storage changes, so `API_VERSION` stays `1` and no app update is needed. Going back to 0.4.2 leaves the notify entities unavailable until they are removed.
 
 ## 0.4.2
 
