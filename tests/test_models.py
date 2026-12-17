@@ -267,3 +267,16 @@ def test_device_details_and_registered_at_in_as_dict():
     assert device.as_dict()["registered_at"] == "2026-12-17T10:00:00+00:00"
     with pytest.raises(TypeError):
         device.details["model"] = "Other"  # type: ignore[index]
+
+
+def test_catalogue_item_art_kind_optional_and_unknown_dropped():
+    base = {"id": "muharram", "kind": "holiday", "label_en": "Muharram", "label_hi": "मुहर्रम", "default_on": True}
+    assert "art" not in models.validate_catalogue_item(dict(base))
+    for kind in ("scene", "sparkle", "none"):
+        assert models.validate_catalogue_item({**base, "art": kind})["art"] == kind
+    # An art kind this server does not know is dropped, never refused.
+    for unknown in ("glitter", "", None, 3, ["none"]):
+        assert "art" not in models.validate_catalogue_item({**base, "art": unknown})
+    # Other unknown keys are still refused.
+    with pytest.raises(vol.Invalid):
+        models.validate_catalogue_item({**base, "colour": "red"})

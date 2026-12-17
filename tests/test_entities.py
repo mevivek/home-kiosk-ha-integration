@@ -375,3 +375,18 @@ async def test_remove_config_entry_device_logs_store_refusal(hass, setup, caplog
     assert len(refused) == 1
     assert "unknown_device" in refused[0].getMessage()
     assert kiosk_id not in refused[0].getMessage()
+
+
+async def test_art_switch_unavailable_for_items_with_no_art(hass, setup):
+    _entry, store = setup
+    items = _catalogue_sample()
+    items[1] = {**items[1], "art": "none"}
+    items[0] = {**items[0], "art": "scene"}
+    await store.async_publish_catalogue(items)
+    await hass.async_block_till_done()
+
+    reg = er.async_get(hass)
+    diwali_art = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "home_kiosk_art_diwali")
+    rep_art = reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "home_kiosk_art_republic_day")
+    assert hass.states.get(diwali_art).state == "on"
+    assert hass.states.get(rep_art).state == "unavailable"

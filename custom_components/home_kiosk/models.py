@@ -19,6 +19,7 @@ import voluptuous as vol
 
 from .const import (
     APP_VERSION_MAX,
+    ART_KINDS,
     BACKGROUND_STYLES,
     CATALOGUE_ID_PATTERN,
     CATALOGUE_KINDS,
@@ -390,6 +391,7 @@ _CATALOGUE_ITEM_SCHEMA = vol.Schema(
         vol.Required("label_en"): _text(LABEL_MAX, "invalid_label"),
         vol.Required("label_hi"): _text(LABEL_MAX, "invalid_label"),
         vol.Required("default_on"): _bool("invalid_default_on"),
+        vol.Optional("art"): _one_of(ART_KINDS, "invalid_art"),
     }
 )
 
@@ -398,4 +400,8 @@ def validate_catalogue_item(data: Any) -> dict[str, Any]:
     """One festival or holiday in the published catalogue."""
     if not isinstance(data, dict):
         raise vol.Invalid("invalid_item")
+    if "art" in data and data["art"] not in ART_KINDS:
+        # An art kind this server does not know: the item is kept as if the
+        # kiosk had sent none, so a newer kiosk never has its catalogue refused.
+        data = {key: value for key, value in data.items() if key != "art"}
     return dict(run_schema(_CATALOGUE_ITEM_SCHEMA, data))

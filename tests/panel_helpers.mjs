@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 const panelPath = process.argv[2];
 const {
   nextOccurrence, daysUntil, countdownText, milestoneText, upcomingDates, relativeTime,
-  displayNameError, shortDeviceId, deviceDetailRows,
+  displayNameError, shortDeviceId, deviceDetailRows, artCellState,
 } = await import(pathToFileURL(panelPath).href);
 
 const ymd = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()];
@@ -101,3 +101,15 @@ console.log("panel helpers ok");
   assert.equal(Object.fromEntries(deviceDetailRows({ details: { os_api: "36" } }, now))["OS"], "Not reported");
   assert.equal(Object.fromEntries(deviceDetailRows({ registered_at: "garbage" }, now))["First registered"], "Not reported");
 }
+
+// Art cell state: solemn days have no art; art needs On Home; sparkle adds a note.
+assert.deepEqual(artCellState({ art: "none" }, true), { mode: "none", sparkle: false });
+assert.deepEqual(artCellState({ art: "none" }, false), { mode: "none", sparkle: false });
+assert.deepEqual(artCellState({ art: "sparkle" }, false), { mode: "needs-home", sparkle: true });
+assert.deepEqual(artCellState({ art: "sparkle" }, true), { mode: "switch", sparkle: true });
+assert.deepEqual(artCellState({ art: "scene" }, true), { mode: "switch", sparkle: false });
+assert.deepEqual(artCellState({ art: "scene" }, false), { mode: "needs-home", sparkle: false });
+assert.deepEqual(artCellState({}, true), { mode: "switch", sparkle: false });
+assert.deepEqual(artCellState({ art: "weird" }, true), { mode: "switch", sparkle: false });
+assert.deepEqual(artCellState(null, true), { mode: "switch", sparkle: false });
+assert.deepEqual(artCellState(undefined, true), { mode: "switch", sparkle: false });

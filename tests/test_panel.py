@@ -213,3 +213,12 @@ def test_panel_shows_device_details():
     assert "registered_at" in source
     assert "d.remote" not in source
     assert "text: d.device_id" not in source
+
+
+def test_panel_festival_art_states():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "Turn on 'On Home' first" in source
+    assert "No art" in source
+    assert "Simple sparkle" in source
+    assert "artCellState" in source
+    assert "aria-describedby" in source

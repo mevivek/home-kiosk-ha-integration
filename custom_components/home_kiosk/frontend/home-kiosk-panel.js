@@ -144,6 +144,13 @@ export function relativeTime(iso, now) {
 
 const NOT_REPORTED = "Not reported";
 
+/** How the Art cell of a catalogue row renders: no art, switch needs On Home, or a usable switch. */
+export function artCellState(item, onHome) {
+  const art = item ? item.art : undefined;
+  if (art === "none") return { mode: "none", sparkle: false };
+  return { mode: onHome ? "switch" : "needs-home", sparkle: art === "sparkle" };
+}
+
 function reportedText(value) {
   return typeof value === "string" && value.trim() ? value.trim() : NOT_REPORTED;
 }
@@ -1043,6 +1050,28 @@ const STYLE = `
   .fest-table td { padding: 10px 0; border-top: 1px solid var(--hk-line); }
   .fest-table td.col { text-align: center; }
   .fest-table td.col input.switch { vertical-align: middle; }
+  .fest-table td { min-width: 0; overflow-wrap: anywhere; }
+  .art-cell {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .art-cell input.switch:disabled { opacity: 0.45; cursor: not-allowed; }
+  .art-none, .art-note { color: var(--hk-muted); font-size: 12px; line-height: 1.3; }
+  .art-hint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    color: var(--hk-muted);
+    font-size: 11px;
+  }
   .group-title {
     font-family: var(--hk-serif);
     font-size: 19px;
@@ -1224,6 +1253,7 @@ const STYLE = `
     .two-col { grid-template-columns: 1fr; }
     .editing { margin: 6px -10px; padding: 14px 10px; }
     .fest-table th.col { width: 64px; }
+    .art-cell { flex-wrap: wrap; justify-content: center; }
   }
   @media (max-width: 420px) {
     .night { grid-template-columns: minmax(0, 1fr); gap: 6px; }
@@ -1238,6 +1268,16 @@ const STYLE = `
       overflow: hidden;
       clip: rect(0 0 0 0);
       clip-path: inset(50%);
+    }
+    .art-hint {
+      position: static;
+      width: auto;
+      height: auto;
+      overflow: visible;
+      clip: auto;
+      clip-path: none;
+      white-space: normal;
+      line-height: 1.25;
     }
     .device-head .btn.danger-text { min-width: 38px; padding: 0 8px; }
     .rename.rename-open input.name-input { flex: 1 1 100%; }
@@ -2575,21 +2615,37 @@ class HomeKioskPanel extends BaseElement {
           showCb.addEventListener("change", () => {
             this._applyEdits([{ op: "set_toggle", scope: item.kind, id: item.id, on: showCb.checked }]);
           });
-          const artCb = h("input", {
-            type: "checkbox",
-            class: "switch",
-            role: "switch",
-            "aria-label": `Art for ${item.label_en}`,
-            checked: this._toggleValue("art", item.id, true),
-            dataset: { fk: `art-${item.id}` },
-          });
-          artCb.addEventListener("change", () => {
-            this._applyEdits([{ op: "set_toggle", scope: "art", id: item.id, on: artCb.checked }]);
-          });
+          const art = artCellState(item, showCb.checked);
+          let artCell;
+          if (art.mode === "none") {
+            artCell = h("span", { class: "art-none", text: "No art" });
+          } else {
+            const needsHome = art.mode === "needs-home";
+            const hintId = `art-hint-${item.id}`;
+            const artCb = h("input", {
+              type: "checkbox",
+              class: "switch",
+              role: "switch",
+              "aria-label": `Art for ${item.label_en}`,
+              checked: this._toggleValue("art", item.id, true),
+              disabled: needsHome,
+              title: needsHome ? "Turn on 'On Home' first" : null,
+              "aria-describedby": needsHome ? hintId : null,
+              dataset: { fk: `art-${item.id}` },
+            });
+            artCb.addEventListener("change", () => {
+              this._applyEdits([{ op: "set_toggle", scope: "art", id: item.id, on: artCb.checked }]);
+            });
+            artCell = h("div", { class: "art-cell" },
+              artCb,
+              needsHome ? h("span", { class: "art-hint", id: hintId, text: "Turn on 'On Home' first" }) : null,
+              art.sparkle ? h("span", { class: "art-note", text: "Simple sparkle" }) : null,
+            );
+          }
           tbody.appendChild(h("tr", null,
             h("td", { text: item.label_en }),
             h("td", { class: "col" }, showCb),
-            h("td", { class: "col" }, artCb),
+            h("td", { class: "col" }, artCell),
           ));
         }
       }

@@ -10,6 +10,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    ART_KIND_NONE,
     DEVICE_KIND_KIOSK,
     DOMAIN,
     FESTIVAL_ART_UNIQUE_ID,
@@ -210,7 +211,9 @@ class CatalogueArtSwitch(KioskHubEntity, SwitchEntity):
 
     @property
     def available(self) -> bool:
-        return self._item() is not None
+        # An item with no art (a solemn day) never has art to switch.
+        item = self._item()
+        return item is not None and item.get("art") != ART_KIND_NONE
 
     @property
     def translation_placeholders(self) -> dict[str, str]:

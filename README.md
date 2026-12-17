@@ -33,7 +33,7 @@ Requires Home Assistant 2026.10.4 or newer.
   - Deleting a registered device in Home Assistant removes it from the integration store.
 - **Sidebar panel (`Home Kiosk`, admin-only):**
   - Manage family dates (sorted by month and day, add/edit/delete with confirmation), toggle festival visibility and art, set household diet, inspect/configure/remove displays, rename each display with its **Edit** button (each card shows the last 4 characters of the device ID to tell displays apart), configure writer users, and view per-user sync rejection counts.
-  - A **Coming up** strip shows the next four family dates with a countdown. Four tabs: **Family dates**, **Displays** (each kiosk and TV with its settings, and an optional **Pair a TV** action), **Festivals** and **Household** (diet, who can edit, refused edits). Works in light and dark themes and on phones.
+  - A **Coming up** strip shows the next four family dates with a countdown. Four tabs: **Family dates**, **Displays** (each kiosk and TV with its settings, and an optional **Pair a TV** action), **Festivals** (festival art needs **On Home**; solemn days show "No art", and items with only a simple sparkle say so) and **Household** (diet, who can edit, refused edits). Works in light and dark themes and on phones.
 
 ## WebSocket API (version 1)
 
@@ -41,11 +41,11 @@ Every command except the admin-only ones carries `api_version: 1`. Any other ver
 
 | Command | Fields | Result | Who |
 |---|---|---|---|
-| `home_kiosk/register` | `device_id` (uuid4), `kind` (`kiosk`/`tv`), `app_version` | `api_version, device_id, name, settings, features` (optional server abilities, e.g. `device_details`; older servers send none) | any user (non-writers capped at 3 devices) |
+| `home_kiosk/register` | `device_id` (uuid4), `kind` (`kiosk`/`tv`), `app_version` | `api_version, device_id, name, settings, features` (optional server abilities: `device_details`, `art_kinds`; older servers send none) | any user (non-writers capped at 3 devices) |
 | `home_kiosk/snapshot` | | `api_version, epoch, revision, family_dates` (tombstones included), `catalogue, toggles, diet, devices` | any user |
 | `home_kiosk/subscribe` | `after_revision`, `epoch` | one replay event `{revision, changes}` or `{resync: true}`, then one event per revision | any user; at most 3 per connection |
 | `home_kiosk/apply` | `edits` (at most 100) | `revision, rejected` | writers and admins |
-| `home_kiosk/publish_catalogue` | `items` (at most 300) | `revision` | writers and admins |
+| `home_kiosk/publish_catalogue` | `items` (at most 300): `id, kind, label_en, label_hi, default_on`, and optional `art` (`scene`, `sparkle` or `none`; send it only when `features` lists `art_kinds`; an unknown value is dropped) | `revision` | writers and admins |
 | `home_kiosk/device_settings` | `device_id, settings` | `revision` | the device's bound user, or an admin |
 | `home_kiosk/device_details` | `device_id`, optional `manufacturer`, `model`, `os` (each 1-40 characters), `os_api` (1-1000) | `{}`. Invalid values and unknown fields are dropped, not refused; errors `not_found`, `unauthorized` | the device's bound user, or an admin |
 | `home_kiosk/rename_device` | `device_id, name` | `revision` | admin |

@@ -104,7 +104,7 @@ async def test_register_and_snapshot_roundtrip(hass, env):
         "device_id": device_id,
         "name": "Kiosk",
         "settings": dict(const.KIOSK_DEFAULTS),
-        "features": ["device_details"],
+        "features": ["device_details", "art_kinds"],
     }
 
     live, gone = new_id(), new_id()
@@ -884,3 +884,18 @@ async def test_device_details_reach_snapshot_and_device_registry(hass, env):
     }
     assert isinstance(device["registered_at"], str)
     assert "owner_user_id" not in device
+
+
+async def test_publish_catalogue_with_art_kinds(hass, env):
+    items = [
+        {**_catalogue_item("muharram"), "art": "none"},
+        {**_catalogue_item("diwali"), "art": "scene"},
+        {**_catalogue_item("onam"), "art": "glitter"},
+        _catalogue_item("holi"),
+    ]
+    _ok(await _call(env.writer, {"type": "home_kiosk/publish_catalogue", "api_version": API, "items": items}))
+    snap = _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API}))
+    arts = {item["id"]: item.get("art") for item in snap["catalogue"]}
+    # Known kinds pass through; an unknown one is dropped (item kept); none given stays absent.
+    assert arts == {"muharram": "none", "diwali": "scene", "onam": None, "holi": None}
+    assert "art" not in next(i for i in snap["catalogue"] if i["id"] == "holi")
