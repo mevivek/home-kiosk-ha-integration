@@ -22,14 +22,7 @@ const DIET_LABELS = [
   ["vegan", "Vegan"],
 ];
 
-const PHOTO_INTERVALS = [
-  ["M5", "5 min"],
-  ["M10", "10 min"],
-  ["M30", "30 min"],
-  ["H1", "1 hour"],
-  ["H3", "3 hours"],
-  ["DAILY", "Daily"],
-];
+const DISPLAY_NAME_MAX = 40;
 
 const BACKGROUND_STYLES = [
   ["ATMOSPHERIC", "Atmospheric"],
@@ -119,6 +112,20 @@ export function upcomingDates(dates, today, limit = UPCOMING_LIMIT) {
     })
     .sort((a, b) => a.days - b.days || a.date.name.localeCompare(b.date.name))
     .slice(0, limit);
+}
+
+/** "" when the trimmed name is 1-40 characters, else a message for the owner. */
+export function displayNameError(value) {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (name.length === 0) return "Enter a name.";
+  if (name.length > DISPLAY_NAME_MAX) return "Use 40 characters or fewer.";
+  return "";
+}
+
+/** The last four characters of a device id (dashes removed, lowercase), to tell displays apart. */
+export function shortDeviceId(id) {
+  if (typeof id !== "string") return "";
+  return id.replace(/-/g, "").slice(-4).toLowerCase();
 }
 
 /** "just now", "5 min ago", "3 h ago", "2 days ago", or "" for no time. */
@@ -819,18 +826,30 @@ const STYLE = `
   .rename {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
   }
-  input.name-input {
-    min-height: 34px;
-    padding: 4px 8px;
-    margin-left: -9px;
-    border-color: transparent;
-    background: transparent;
+  .rename.rename-open { gap: 8px; }
+  .rename.rename-open input.name-input { flex: 1 1 180px; width: auto; min-width: 0; }
+  .name-btn {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--hk-text);
+    font: inherit;
     font-size: 17px;
     font-weight: 600;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
   }
-  input.name-input:hover { border-color: var(--hk-line); }
+  .name-error {
+    flex: 1 1 100%;
+    color: var(--hk-error);
+    font-size: 12.5px;
+  }
+  .name-error:empty { display: none; }
   .device-meta { color: var(--hk-muted); font-size: 13px; }
   .tag {
     display: inline-block;
@@ -1121,6 +1140,10 @@ class HomeKioskPanel extends BaseElement {
     this._rejections = {};
     this._editingDateId = null;
     this._editDraft = null;
+    this._renameId = null;
+    this._renameDraft = "";
+    this._renameError = "";
+    this._renameBusy = false;
     this._adding = false;
     this._statusText = "";
     this._statusError = false;
@@ -1796,6 +1819,11 @@ class HomeKioskPanel extends BaseElement {
 
   _renderDisplays() {
     const devices = this._snapshot.devices || [];
+    if (this._renameId && !devices.some((x) => x.device_id === this._renameId)) {
+      this._renameId = null;
+      this._renameDraft = "";
+      this._renameError = "";
+    }
     const parts = [this._getPairCard()];
     if (devices.length === 0) {
       parts.push(
@@ -1966,40 +1994,127 @@ class HomeKioskPanel extends BaseElement {
     return card;
   }
 
-  _renderDevice(d) {
-    const settings = d.settings || {};
-    const isKiosk = d.kind === "kiosk";
+  _renderNameView(d) {
+    const open = () => {
+      this._renameId = d.device_id;
+      this._renameDraft = d.name;
+      this._renameError = "";
+      this._render();
+      const input = this.shadowRoot.querySelector(`[data-fk="dev-${d.device_id}-name"]`);
+      if (input) {
+        input.focus();
+        input.select();
+      }
+    };
+    return h("div", { class: "rename" },
+      h("button", {
+        type: "button",
+        class: "name-btn",
+        title: "Rename",
+        dataset: { fk: `dev-${d.device_id}-name-open` },
+        onclick: open,
+      }, d.name),
+      h("button", {
+        type: "button",
+        class: "icon-btn",
+        "aria-label": `Rename ${d.name}`,
+        title: "Rename",
+        dataset: { fk: `dev-${d.device_id}-edit` },
+        onclick: open,
+      }, icon("edit")),
+    );
+  }
+
+  _renderRenameForm(d) {
+    const errId = `rename-err-${d.device_id}`;
     const nameIn = h("input", {
       type: "text",
       class: "name-input",
-      maxLength: 40,
-      value: d.name,
+      maxLength: DISPLAY_NAME_MAX,
+      value: this._renameDraft,
       "aria-label": "Display name",
       dataset: { fk: `dev-${d.device_id}-name` },
     });
-    const renameBtn = h("button", { type: "submit", class: "btn quiet", hidden: true, dataset: { fk: `dev-${d.device_id}-rename` } }, "Rename");
+    const errEl = h("div", { class: "name-error", id: errId, role: "alert" }, this._renameError);
+    const saveBtn = h("button", { type: "submit", class: "btn primary", dataset: { fk: `dev-${d.device_id}-name-save` } }, "Save");
+    saveBtn.disabled = this._renameBusy;
+    const showError = (msg) => {
+      this._renameError = msg;
+      errEl.textContent = msg;
+      if (msg) {
+        nameIn.setAttribute("aria-invalid", "true");
+        nameIn.setAttribute("aria-describedby", errId);
+      } else {
+        nameIn.removeAttribute("aria-invalid");
+        nameIn.removeAttribute("aria-describedby");
+      }
+    };
+    showError(this._renameError);
+    const close = () => {
+      this._renameId = null;
+      this._renameDraft = "";
+      this._renameError = "";
+      this._render();
+      const back = this.shadowRoot.querySelector(`[data-fk="dev-${d.device_id}-edit"]`);
+      if (back) back.focus();
+    };
     nameIn.addEventListener("input", () => {
-      renameBtn.hidden = nameIn.value.trim() === d.name || nameIn.value.trim() === "";
+      this._renameDraft = nameIn.value;
     });
-    const rename = h("form", { class: "rename" }, nameIn, renameBtn);
-    rename.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        await this._send({
-          type: "home_kiosk/rename_device",
-          device_id: d.device_id,
-          name: nameIn.value.trim(),
-        });
-        renameBtn.hidden = true;
-        this._setStatus("Device renamed.", false);
-      } catch (err) {
-        this._setStatus(err && err.message ? err.message : "Rename failed.", true);
+    const form = h("form", { class: "rename rename-open", "aria-label": `Rename ${d.name}`, novalidate: true },
+      nameIn,
+      saveBtn,
+      h("button", { type: "button", class: "btn quiet", onclick: close }, "Cancel"),
+      errEl,
+    );
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
       }
     });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (this._renameBusy) return;
+      const name = nameIn.value.trim();
+      const problem = displayNameError(nameIn.value);
+      if (problem) {
+        showError(problem);
+        nameIn.focus();
+        return;
+      }
+      if (name === d.name) {
+        close();
+        return;
+      }
+      this._renameBusy = true;
+      saveBtn.disabled = true;
+      try {
+        await this._send({ type: "home_kiosk/rename_device", device_id: d.device_id, name });
+        this._renameBusy = false;
+        this._setStatus("Display renamed.", false);
+        close();
+      } catch (err) {
+        this._renameBusy = false;
+        saveBtn.disabled = false;
+        showError(err && err.message ? err.message : "Rename failed.");
+        nameIn.focus();
+      }
+    });
+    return form;
+  }
+
+  _renderDevice(d) {
+    const settings = d.settings || {};
+    const isKiosk = d.kind === "kiosk";
+    const rename = this._renameId === d.device_id ? this._renderRenameForm(d) : this._renderNameView(d);
 
     const seen = d.last_seen ? `seen ${relativeTime(d.last_seen, new Date())}` : "never seen";
     const meta = h("div", { class: "device-meta" },
       h("span", { class: "tag", text: isKiosk ? "Kiosk" : "TV" }),
+      shortDeviceId(d.device_id)
+        ? [h("span", { title: `Device ID ending ${shortDeviceId(d.device_id)}`, text: `ID ${shortDeviceId(d.device_id)}` }), ", "]
+        : "",
       d.app_version ? `app ${d.app_version}, ` : "",
       h("span", { title: d.last_seen ? new Date(d.last_seen).toLocaleString() : "", text: seen }),
     );
@@ -2038,8 +2153,6 @@ class HomeKioskPanel extends BaseElement {
     }
     const clockField = h("div", { class: "field" }, h("span", { class: "label", text: "Clock" }), clock);
     if (isKiosk) {
-      const intSel = options(h("select", { dataset: fk("interval") }), PHOTO_INTERVALS, settings.photo_interval || "DAILY");
-      intSel.addEventListener("change", () => save({ photo_interval: intSel.value }));
       const startIn = h("input", { type: "time", value: settings.night_start || "23:00", "aria-label": "Night starts", dataset: fk("night-start") });
       startIn.addEventListener("change", () => save({ night_start: startIn.value }));
       const endIn = h("input", { type: "time", value: settings.night_end || "06:00", "aria-label": "Night ends", dataset: fk("night-end") });
@@ -2057,7 +2170,6 @@ class HomeKioskPanel extends BaseElement {
       voice.addEventListener("change", () => save({ voice_enabled: voice.checked }));
 
       body.append(
-        h("label", { class: "field" }, h("span", { class: "label", text: "New photo every" }), intSel),
         h("div", { class: "field" },
           h("span", { class: "label", text: "Night hours" }),
           h("div", { class: "night" }, startIn, h("span", { text: "to" }), endIn),

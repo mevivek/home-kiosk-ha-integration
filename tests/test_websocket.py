@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import pytest
 from pytest_homeassistant_custom_component.common import CLIENT_ID, MockConfigEntry, MockUser
 
+from homeassistant.helpers import device_registry as dr
+
 from custom_components.home_kiosk import const
 from custom_components.home_kiosk.const import DOMAIN
 
@@ -244,6 +246,42 @@ async def test_admin_may_write(hass, env):
 # --------------------------------------------------------------------------- devices
 
 
+async def test_device_settings_ignores_legacy_photo_interval(hass, env):
+    device_id = new_id()
+    _ok(await _register(env.writer, device_id))
+
+    def settings_call(settings):
+        return {
+            "type": "home_kiosk/device_settings",
+            "api_version": API,
+            "device_id": device_id,
+            "settings": settings,
+        }
+
+    # An older kiosk build may still send photo_interval: accepted, not stored.
+    _ok(await _call(env.writer, settings_call({"photo_interval": "H1", "mic_corner": "LEFT"})))
+    stored = dict(env.store.get_device(device_id).settings)
+    assert stored["mic_corner"] == "LEFT"
+    assert "photo_interval" not in stored
+    _ok(await _call(env.writer, settings_call({"photo_interval": "H1"})))
+    assert "photo_interval" not in env.store.get_device(device_id).settings
+
+
+async def test_rename_device_updates_device_registry_name(hass, env):
+    device_id = new_id()
+    _ok(await _register(env.writer, device_id))
+    await hass.async_block_till_done()
+    dev_reg = dr.async_get(hass)
+    ha_device = dev_reg.async_get_device_by_identifier((DOMAIN, device_id), env.entry.entry_id)
+    assert ha_device is not None
+    assert ha_device.name == "Kiosk"
+
+    _ok(await _call(env.admin, {"type": "home_kiosk/rename_device", "device_id": device_id, "name": "Pantry"}))
+    await hass.async_block_till_done()
+    assert env.store.get_device(device_id).name == "Pantry"
+    assert dev_reg.async_get_device_by_identifier((DOMAIN, device_id), env.entry.entry_id).name == "Pantry"
+
+
 async def test_device_settings_only_own_and_valid(hass, env):
     device_id = new_id()
     _ok(await _register(env.writer, device_id))
@@ -266,7 +304,7 @@ async def test_device_settings_only_own_and_valid(hass, env):
     assert _err(resp) == "unauthorized"
     # An unknown key, a bad value, a wrong type, a non-dict.
     assert _err(await _call(env.writer, settings_call({"brightness": 3}))) == "invalid_format"
-    assert _err(await _call(env.writer, settings_call({"photo_interval": "H2"}))) == "invalid_format"
+    assert _err(await _call(env.writer, settings_call({"clock_style": "NEON"}))) == "invalid_format"
     assert _err(await _call(env.writer, settings_call({"voice_enabled": "yes"}))) == "invalid_format"
     assert _err(await _call(env.writer, settings_call({"night_start": "24:00"}))) == "invalid_format"
     assert _err(await _call(env.writer, settings_call(["mic_corner"]))) == "invalid_format"

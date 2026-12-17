@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 const panelPath = process.argv[2];
 const {
   nextOccurrence, daysUntil, countdownText, milestoneText, upcomingDates, relativeTime,
+  displayNameError, shortDeviceId,
 } = await import(pathToFileURL(panelPath).href);
 
 const ymd = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()];
@@ -49,5 +50,18 @@ assert.equal(relativeTime("2026-12-17T09:00:00Z", now), "3 h ago");
 assert.equal(relativeTime("2026-12-15T12:00:00Z", now), "2 days ago");
 assert.equal(relativeTime(null, now), "");
 assert.equal(relativeTime("not a date", now), "");
+
+assert.equal(displayNameError(""), "Enter a name.");
+assert.equal(displayNameError("   "), "Enter a name.");
+assert.equal(displayNameError("Den"), "");
+assert.equal(displayNameError("a".repeat(40)), "");
+assert.equal(displayNameError("a".repeat(41)), "Use 40 characters or fewer.");
+assert.equal(displayNameError("  Den  "), "");
+
+assert.equal(shortDeviceId("0f8fad5b-d9cb-469f-a165-70867728950e"), "950e");
+assert.equal(shortDeviceId("3F2A-9C1B"), "9c1b");
+assert.equal(shortDeviceId(""), "");
+assert.equal(shortDeviceId(null), "");
+assert.equal(shortDeviceId(12345), "");
 
 console.log("panel helpers ok");

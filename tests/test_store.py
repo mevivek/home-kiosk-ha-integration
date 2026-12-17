@@ -751,7 +751,7 @@ async def test_unbound_saved_device_is_claimed_once(hass, hass_storage):
         await store.async_register(kiosk_id, "kiosk", "1.0", user_id=WRITER)
 
 
-async def test_load_normalizes_stored_tv_photo_interval(hass, hass_storage):
+async def test_load_drops_stored_photo_interval(hass, hass_storage):
     tv_id, kiosk_id = new_id(), new_id()
 
     def stored(device_id, kind, settings):
@@ -782,8 +782,5 @@ async def test_load_normalizes_stored_tv_photo_interval(hass, hass_storage):
         "weather_entity": "weather.home",
         "clock_style": "GLASS",
     }
-    # The kiosk keeps its photo interval and gains the other defaults.
-    assert dict(store.get_device(kiosk_id).settings) == {
-        **const.KIOSK_DEFAULTS,
-        "photo_interval": "M5",
-    }
+    # The kiosk drops its stored photo interval too and keeps the defaults.
+    assert dict(store.get_device(kiosk_id).settings) == dict(const.KIOSK_DEFAULTS)

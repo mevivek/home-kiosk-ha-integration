@@ -130,7 +130,6 @@ def test_panel_keeps_every_websocket_message():
     for op in ("upsert_date", "delete_date", "set_toggle", "set_diet"):
         assert f'op: "{op}"' in source, op
     for setting in (
-        "photo_interval",
         "night_start",
         "night_end",
         "mic_corner",
@@ -165,3 +164,22 @@ def test_panel_reload_notice_stays_until_dismissed():
     source = PANEL_JS.read_text(encoding="utf-8")
     # The reload notice asks the user to act, so it is sticky, not a fading toast.
     assert '"Home Kiosk reloaded; click Refresh.", false, true' in source
+
+
+def test_panel_has_no_photo_interval():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "photo_interval" not in source
+    assert "PHOTO_INTERVALS" not in source
+
+
+def test_panel_rename_is_explicit():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    for needle in (
+        "home_kiosk/rename_device",
+        "Display renamed.",
+        "Enter a name.",
+        "Use 40 characters or fewer.",
+        "_renameId",
+        "Escape",
+    ):
+        assert needle in source, needle

@@ -91,7 +91,6 @@ DEFAULT_DEVICE_NAMES: Final = MappingProxyType({
     DEVICE_KIND_TV: "Living room TV",
 })
 
-SETTING_PHOTO_INTERVAL: Final = "photo_interval"
 SETTING_NIGHT_START: Final = "night_start"
 SETTING_NIGHT_END: Final = "night_end"
 SETTING_MIC_CORNER: Final = "mic_corner"
@@ -100,7 +99,6 @@ SETTING_BACKGROUND_STYLE: Final = "background_style"
 SETTING_WEATHER_ENTITY: Final = "weather_entity"
 SETTING_CLOCK_STYLE: Final = "clock_style"
 
-PHOTO_INTERVALS: Final = ("M5", "M10", "M30", "H1", "H3", "DAILY")
 MIC_CORNERS: Final = ("LEFT", "RIGHT")
 # The Android BackgroundStyle enum names.
 BACKGROUND_STYLES: Final = ("ATMOSPHERIC", "AURORA", "MINIMAL")
@@ -111,13 +109,14 @@ WEATHER_ENTITY_PATTERN: Final = r"^weather\.[a-z0-9_]{1,64}$"
 WEATHER_ENTITY_MAX: Final = 80
 
 KIOSK_DEFAULTS: Final = MappingProxyType({
-    SETTING_PHOTO_INTERVAL: "DAILY",
     SETTING_NIGHT_START: "23:00",
     SETTING_NIGHT_END: "06:00",
     SETTING_MIC_CORNER: "RIGHT",
     SETTING_VOICE_ENABLED: False,
     SETTING_CLOCK_STYLE: "GLASS",
 })
+# Keys older kiosk builds may still send; accepted and ignored.
+LEGACY_KIOSK_SETTINGS: Final = frozenset({"photo_interval"})
 TV_DEFAULTS: Final = MappingProxyType({
     SETTING_BACKGROUND_STYLE: "ATMOSPHERIC",
     SETTING_WEATHER_ENTITY: "weather.home",

@@ -26,12 +26,12 @@ Requires Home Assistant 2026.10.4 or newer.
   - Dynamic catalogue switches: `switch` per published festival/holiday (`show` and `art`), removed from the registry if dropped from a republished catalogue while preserving stored toggle choices.
   - `select.home_kiosk_diet`: `not_set`, `vegetarian`, `jain`, `eggetarian`, `non_vegetarian`, `vegan`.
 - **Per registered display (`Kiosk` or `TV`):**
-  - Kiosk: `photo_interval` (`select`), `night_start` & `night_end` (`time`), `mic_corner` (`select`), `voice_enabled` (`switch`), `clock_style` (`select`), `last_seen` (`sensor`).
+  - Kiosk: `night_start` & `night_end` (`time`), `mic_corner` (`select`), `voice_enabled` (`switch`), `clock_style` (`select`), `last_seen` (`sensor`).
   - TV: `background_style` (`select`), `clock_style` (`select`), `weather_entity` (`text`), `last_seen` (`sensor`).
   - `clock_style` (kiosk and TV): `glass` (default) or `luminous`; synced as `GLASS` or `LUMINOUS`.
   - Deleting a registered device in Home Assistant removes it from the integration store.
 - **Sidebar panel (`Home Kiosk`, admin-only):**
-  - Manage family dates (sorted by month and day, add/edit/delete with confirmation), toggle festival visibility and art, set household diet, inspect/rename/configure/remove displays, configure writer users, and view per-user sync rejection counts.
+  - Manage family dates (sorted by month and day, add/edit/delete with confirmation), toggle festival visibility and art, set household diet, inspect/configure/remove displays, rename each display with its **Edit** button (each card shows the last 4 characters of the device ID to tell displays apart), configure writer users, and view per-user sync rejection counts.
   - A **Coming up** strip shows the next four family dates with a countdown. Four tabs: **Family dates**, **Displays** (Pair a display, then each kiosk and TV with its settings), **Festivals** and **Household** (diet, who can edit, refused edits). Works in light and dark themes and on phones.
 
 ## WebSocket API (version 1)
