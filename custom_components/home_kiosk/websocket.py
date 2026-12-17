@@ -9,6 +9,8 @@ This is the security boundary for the shared household data:
 - Shared data (`apply`, `publish_catalogue`) is written only by users in the
   entry's `writer_user_ids` option, read live on every call, and by admins.
 - `rename_device`, `remove_device`, `set_writers` and `sync_status` are admin only.
+- `pair_pending`, `pair_approve` and `pair_cancel_all` (TV pairing) are admin
+  only. Pairing codes are never listed, logged or echoed.
 - A user who is neither a writer nor an admin may register at most 3 devices.
 - A device's `owner_user_id` is shown to admins only (snapshot and events).
 - At most 3 subscriptions per connection. Unloading the entry ends them all
@@ -39,14 +41,20 @@ from .auth import is_writer
 from .const import (
     API_VERSION,
     APP_VERSION_MAX,
+    CONF_TV_USER_ID,
     CONF_WRITER_USER_IDS,
     DEVICE_NAME_MAX,
     DOMAIN,
     EPOCH_MAX,
     ERR_API_VERSION_MISMATCH,
+    ERR_INVALID_CODE,
     ERR_INVALID_FORMAT,
     ERR_LIMIT_EXCEEDED,
     ERR_NOT_FOUND,
+    ERR_TOO_MANY_TVS,
+    ERR_TV_USER_INACTIVE,
+    ERR_TV_USER_NOT_ALLOWED,
+    ERR_TV_USER_NOT_READ_ONLY,
     ERR_UNAUTHORIZED,
     MAX_CATALOGUE,
     MAX_DEVICES_PER_NON_WRITER,
@@ -56,6 +64,7 @@ from .const import (
     MAX_WRITERS,
 )
 from .models import validate_uuid4
+from .pairing import DATA_PAIRING, PairingError, PairingManager
 from .store import KioskStore, KioskStoreError
 
 _LOGGER = logging.getLogger(__name__)
@@ -69,6 +78,11 @@ _MESSAGES = {
     ERR_INVALID_FORMAT: "Invalid format.",
     ERR_NOT_FOUND: "Not found.",
     ERR_LIMIT_EXCEEDED: "Limit exceeded.",
+    ERR_INVALID_CODE: "Invalid code.",
+    ERR_TOO_MANY_TVS: "Too many TVs.",
+    ERR_TV_USER_NOT_READ_ONLY: "The TV user must not be an admin or a writer.",
+    ERR_TV_USER_INACTIVE: "The TV user is disabled.",
+    ERR_TV_USER_NOT_ALLOWED: "The TV user cannot be a writer.",
 }
 
 # KioskStoreError codes to API error codes.
@@ -439,6 +453,9 @@ async def ws_set_writers(hass, connection, msg_id, data, entry, store) -> None:
         _str_max(_ID_MAX)(user_id)
         if user_id not in user_ids:
             user_ids.append(user_id)
+    tv_user_id = entry.data.get(CONF_TV_USER_ID)
+    if isinstance(tv_user_id, str) and tv_user_id in user_ids:
+        raise _Refused(ERR_TV_USER_NOT_ALLOWED)
     for user_id in user_ids:
         user = await hass.auth.async_get_user(user_id)
         if user is None or not user.is_active or user.system_generated:
@@ -458,11 +475,61 @@ async def ws_sync_status(hass, connection, msg_id, data, entry, store) -> None:
 
 @_command("home_kiosk/writers", {}, admin=True, api_version_required=False)
 async def ws_writers(hass, connection, msg_id, data, entry, store) -> None:
-    """Return configured writer user ids (admin)."""
+    """Return configured writer user ids and the TV user id, which can never be one (admin)."""
+    tv_user_id = entry.data.get(CONF_TV_USER_ID)
     connection.send_result(
         msg_id,
-        {"user_ids": list(entry.options.get(CONF_WRITER_USER_IDS, []))},
+        {
+            "user_ids": list(entry.options.get(CONF_WRITER_USER_IDS, [])),
+            "tv_user_id": tv_user_id if isinstance(tv_user_id, str) else None,
+        },
     )
+
+
+# ---------------------------------------------------------------------- TV pairing (admin)
+
+# A pairing code is 6 digits; the format is checked by the manager, so a
+# malformed code counts as a wrong one.
+_CODE_MAX = 16
+
+
+def _pairing(hass: HomeAssistant, entry: ConfigEntry) -> PairingManager:
+    manager = hass.data.get(DATA_PAIRING, {}).get(entry.entry_id)
+    if manager is None:
+        raise _Refused(ERR_NOT_FOUND)
+    return manager
+
+
+@_command("home_kiosk/pair_pending", {}, admin=True, api_version_required=False)
+async def ws_pair_pending(hass, connection, msg_id, data, entry, store) -> None:
+    """TVs waiting for a code: age and address only, never the code (admin)."""
+    connection.send_result(msg_id, {"pending": _pairing(hass, entry).pending()})
+
+
+@_command(
+    "home_kiosk/pair_approve",
+    {
+        vol.Required("code"): _str_max(_CODE_MAX),
+        vol.Required("name"): _str_max(DEVICE_NAME_MAX),
+    },
+    admin=True,
+    api_version_required=False,
+)
+async def ws_pair_approve(hass, connection, msg_id, data, entry, store) -> None:
+    """Approve the TV showing `code` and name it (admin)."""
+    try:
+        result = await _pairing(hass, entry).approve(data["code"], data["name"], connection.user)
+    except PairingError as err:
+        code = err.code if err.code in _MESSAGES else ERR_INVALID_FORMAT
+        raise _Refused(code) from None
+    connection.send_result(msg_id, result)
+
+
+@_command("home_kiosk/pair_cancel_all", {}, admin=True, api_version_required=False)
+async def ws_pair_cancel_all(hass, connection, msg_id, data, entry, store) -> None:
+    """Cancel every open pairing and revoke uncollected tokens (admin)."""
+    _pairing(hass, entry).cancel_all()
+    connection.send_result(msg_id, {})
 
 
 _COMMANDS = (
@@ -477,6 +544,9 @@ _COMMANDS = (
     ws_set_writers,
     ws_sync_status,
     ws_writers,
+    ws_pair_pending,
+    ws_pair_approve,
+    ws_pair_cancel_all,
 )
 
 

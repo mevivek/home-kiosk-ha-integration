@@ -13,13 +13,19 @@ from homeassistant.helpers.selector import (
     SelectSelectorConfig,
 )
 
-from .const import CONF_WRITER_USER_IDS, DEFAULT_WRITER_USER_NAME, DOMAIN
+from .const import CONF_TV_USER_ID, CONF_WRITER_USER_IDS, DEFAULT_WRITER_USER_NAME, DOMAIN
 
 
-async def _eligible_users(hass: HomeAssistant) -> list[tuple[str, str]]:
-    """(id, name) of active, non-system users, sorted by name."""
+async def _eligible_users(
+    hass: HomeAssistant, exclude: str | None = None
+) -> list[tuple[str, str]]:
+    """(id, name) of active, non-system users other than `exclude`, sorted by name."""
     users = await hass.auth.async_get_users()
-    pairs = [(u.id, u.name or u.id) for u in users if u.is_active and not u.system_generated]
+    pairs = [
+        (u.id, u.name or u.id)
+        for u in users
+        if u.is_active and not u.system_generated and u.id != exclude
+    ]
     return sorted(pairs, key=lambda p: (p[1].casefold(), p[0]))
 
 
@@ -73,6 +79,10 @@ class HomeKioskOptionsFlow(OptionsFlow):
             return self.async_create_entry(
                 data={CONF_WRITER_USER_IDS: list(user_input[CONF_WRITER_USER_IDS])}
             )
-        users = await _eligible_users(self.hass)
+        # The TV user can never be a writer, so it is not offered.
+        tv_user_id = self.config_entry.data.get(CONF_TV_USER_ID)
+        users = await _eligible_users(
+            self.hass, tv_user_id if isinstance(tv_user_id, str) else None
+        )
         current = list(self.config_entry.options.get(CONF_WRITER_USER_IDS, []))
         return self.async_show_form(step_id="init", data_schema=_schema(users, current))

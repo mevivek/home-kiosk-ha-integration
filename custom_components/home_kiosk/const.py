@@ -96,9 +96,16 @@ SETTING_NIGHT_START: Final = "night_start"
 SETTING_NIGHT_END: Final = "night_end"
 SETTING_MIC_CORNER: Final = "mic_corner"
 SETTING_VOICE_ENABLED: Final = "voice_enabled"
+SETTING_BACKGROUND_STYLE: Final = "background_style"
+SETTING_WEATHER_ENTITY: Final = "weather_entity"
 
 PHOTO_INTERVALS: Final = ("M5", "M10", "M30", "H1", "H3", "DAILY")
 MIC_CORNERS: Final = ("LEFT", "RIGHT")
+# The Android BackgroundStyle enum names.
+BACKGROUND_STYLES: Final = ("ATMOSPHERIC", "AURORA", "MINIMAL")
+# Empty (no weather) or a weather entity id. ASCII classes only.
+WEATHER_ENTITY_PATTERN: Final = r"^weather\.[a-z0-9_]{1,64}$"
+WEATHER_ENTITY_MAX: Final = 80
 
 KIOSK_DEFAULTS: Final = MappingProxyType({
     SETTING_PHOTO_INTERVAL: "DAILY",
@@ -107,7 +114,10 @@ KIOSK_DEFAULTS: Final = MappingProxyType({
     SETTING_MIC_CORNER: "RIGHT",
     SETTING_VOICE_ENABLED: False,
 })
-TV_DEFAULTS: Final = MappingProxyType({SETTING_PHOTO_INTERVAL: "H1"})
+TV_DEFAULTS: Final = MappingProxyType({
+    SETTING_BACKGROUND_STYLE: "ATMOSPHERIC",
+    SETTING_WEATHER_ENTITY: "weather.home",
+})
 
 # WebSocket error codes (fixed; messages never echo input).
 ERR_API_VERSION_MISMATCH: Final = "api_version_mismatch"
@@ -115,6 +125,27 @@ ERR_UNAUTHORIZED: Final = "unauthorized"
 ERR_INVALID_FORMAT: Final = "invalid_format"
 ERR_NOT_FOUND: Final = "not_found"
 ERR_LIMIT_EXCEEDED: Final = "limit_exceeded"
+
+# TV pairing (POST /api/home_kiosk/pair and the admin pair_* commands).
+PAIR_CODE_TTL: Final = 300
+PAIR_TOKEN_TTL: Final = 120
+PAIR_MAX_OPEN: Final = 3
+PAIR_MAX_FAILED: Final = 5
+PAIR_POLL_INTERVAL: Final = 3
+# Requests per client IP in a sliding 60 s window, per action.
+PAIR_RATE: Final = MappingProxyType({"start": 6, "poll": 40, "cancel": 10})
+PAIR_RATE_WINDOW: Final = 60
+TV_USER_NAME: Final = "Home Kiosk TV"
+PAIR_BODY_MAX: Final = 1024
+# A TV's long-lived token lives 10 years; it is revoked on re-pair or removal.
+TV_TOKEN_LIFETIME: Final = timedelta(days=3650)
+# The shared TV user's id, kept in the config entry's data.
+CONF_TV_USER_ID: Final = "tv_user_id"
+ERR_INVALID_CODE: Final = "invalid_code"
+ERR_TOO_MANY_TVS: Final = "too_many_tvs"
+ERR_TV_USER_NOT_READ_ONLY: Final = "tv_user_not_read_only"
+ERR_TV_USER_INACTIVE: Final = "tv_user_inactive"
+ERR_TV_USER_NOT_ALLOWED: Final = "tv_user_not_allowed"
 
 # Config entry options.
 CONF_WRITER_USER_IDS: Final = "writer_user_ids"
@@ -140,5 +171,6 @@ PLATFORMS: Final = [
     Platform.SWITCH,
     Platform.SELECT,
     Platform.TIME,
+    Platform.TEXT,
     Platform.SENSOR,
 ]

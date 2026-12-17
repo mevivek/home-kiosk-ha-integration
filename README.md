@@ -27,7 +27,7 @@ Requires Home Assistant 2026.10.4 or newer.
   - `select.home_kiosk_diet`: `not_set`, `vegetarian`, `jain`, `eggetarian`, `non_vegetarian`, `vegan`.
 - **Per registered display (`Kiosk` or `TV`):**
   - Kiosk: `photo_interval` (`select`), `night_start` & `night_end` (`time`), `mic_corner` (`select`), `voice_enabled` (`switch`), `last_seen` (`sensor`).
-  - TV: `photo_interval` (`select`), `last_seen` (`sensor`).
+  - TV: `background_style` (`select`), `weather_entity` (`text`), `last_seen` (`sensor`).
   - Deleting a registered device in Home Assistant removes it from the integration store.
 - **Sidebar panel (`Home Kiosk`, admin-only):**
   - Manage family dates (sorted by month and day, add/edit/delete with confirmation), toggle festival visibility and art, set household diet, inspect/rename/configure/remove displays, configure writer users, and view per-user sync rejection counts.
@@ -49,10 +49,39 @@ Every command except the admin-only ones carries `api_version: 1`. Any other ver
 | `home_kiosk/set_writers` | `user_ids` | `user_ids` | admin |
 | `home_kiosk/writers` | | `user_ids` | admin |
 | `home_kiosk/sync_status` | | `rejections` (refused edits per user id) | admin |
+| `home_kiosk/pair_pending` | | `pending` (`age_s`, `remote` per open pairing; codes are never listed) | admin |
+| `home_kiosk/pair_approve` | `code` (6 digits), `name` (1-40 characters) | `device_id, name`; errors `invalid_code`, `too_many_tvs`, `tv_user_not_read_only` (the `Home Kiosk TV` user was given admin rights), `tv_user_inactive` (that user was deactivated), `unauthorized` | admin |
+| `home_kiosk/pair_cancel_all` | | | admin |
 
-Errors: `api_version_mismatch`, `unauthorized`, `invalid_format`, `not_found`, `limit_exceeded`. Error messages are fixed and never repeat what was sent.
+Errors: `api_version_mismatch`, `unauthorized`, `invalid_format`, `not_found`, `limit_exceeded`, and `tv_user_not_allowed` from `set_writers` (the `Home Kiosk TV` user can never be a writer). Error messages are fixed and never repeat what was sent.
 
 When the integration is unloaded or reloaded, every subscription receives `{resync: true, ended: true}` and closes. After `{resync: true}`, take a fresh `snapshot` and pass its `epoch` and `revision` when resubscribing.
+
+## Pair a TV display
+
+The Home Kiosk TV app pairs with a 6-digit code instead of a typed token:
+
+1. On the TV app's setup screen, enter the Home Assistant address (or pick it from the list). The TV asks Home Assistant for a code and shows it.
+2. In Home Assistant, open the **Home Kiosk** sidebar panel (admin only), go to **Pair a display**, type the code shown on the TV, give the display a name (1-40 characters) and approve.
+3. The TV receives a long-lived token once and starts showing Home. The token belongs to a dedicated user named `Home Kiosk TV`, created on first pairing. That user is not an admin and may only sign in from the local network. It is never a writer, so it cannot change Home Kiosk data, but like any non-admin Home Assistant user its token can read entity states and call services.
+
+To cut a TV off, remove the display in the panel's Devices list (or on its device page in Home Assistant): that revokes its token at once. To cut off every TV, deactivate or delete the `Home Kiosk TV` user under **Settings > People > Users**. Removing the integration deletes that user and every TV token with it.
+
+The TV talks to `POST /api/home_kiosk/pair` with JSON (`start`, `poll`, `cancel`):
+
+- LAN only: a request from a non-local address, or one that arrives through Home Assistant Cloud remote access, is refused with `403 not_local`. There is no authentication; the code is the secret.
+- Codes are made by Home Assistant (6 random digits), single-use and valid for 300 seconds. An approved token that the TV has not collected expires after 120 seconds.
+- At most 3 pairings are open at once; a new `start` from the same `device_id` replaces its open one (`409 too_many_open` otherwise). A pairing is cancelled after 5 wrong codes are typed in the panel.
+- Per client IP, per minute: 6 `start`, 40 `poll`, 10 `cancel` requests (`429 rate_limited`).
+- A TV with a different `api_version` gets `426 api_version`.
+- While the integration is unloaded or reloading, the endpoint answers `404 {"error":"not_loaded"}`.
+
+The panel never lists codes: read the code on the TV. Use **Cancel all** to close every open pairing. The TV's token is long-lived (10 years). It is revoked when the TV pairs again and when you remove the display, either in the panel's Devices list or on the device's page in Home Assistant; a removed TV loses access immediately.
+
+### TV settings
+
+- `background_style` (`select`): `ATMOSPHERIC` (default), `AURORA` or `MINIMAL`.
+- `weather_entity` (`text`): a `weather.*` entity id such as `weather.home` (the default); leave empty to show no weather line. The TV reads weather only from Home Assistant.
 
 ## Family dates calendar and services
 
@@ -75,6 +104,10 @@ Services:
 
 - **The WebSocket API and the three services** enforce the configured `writer_user_ids` option (and admins/automations).
 - **Home Assistant's Calendar screen** does not pass the active user context to entity handlers, so any Home Assistant user with access to `calendar.home_kiosk_family_dates` can edit dates from the Calendar UI. Restrict entity visibility for read-only accounts if needed.
+
+## Network exposure
+
+The pairing endpoint is the only unauthenticated route and answers only local-network clients. Do not expose Home Assistant's `/api/home_kiosk/pair` path to the internet through a reverse proxy or tunnel. Everything else requires a signed-in Home Assistant user.
 
 ## Privacy
 

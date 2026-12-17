@@ -293,6 +293,37 @@ async def test_device_settings_only_own_and_valid(hass, env):
     assert dict(env.store.get_device(reader_device).settings) == dict(const.KIOSK_DEFAULTS)
 
 
+async def test_tv_device_settings_ws_accepts_new_keys(hass, env):
+    tv_id = new_id()
+    # The TV registers and changes settings as its own (non-writer) user.
+    _ok(await _register(env.reader, tv_id, kind="tv"))
+    revision = env.store.revision
+
+    def call(settings):
+        return {
+            "type": "home_kiosk/device_settings",
+            "api_version": API,
+            "device_id": tv_id,
+            "settings": settings,
+        }
+
+    result = _ok(
+        await _call(
+            env.reader,
+            call({"background_style": "MINIMAL", "weather_entity": "weather.garden"}),
+        )
+    )
+    assert result == {"revision": revision + 1}
+    assert dict(env.store.get_device(tv_id).settings) == {
+        "background_style": "MINIMAL",
+        "weather_entity": "weather.garden",
+    }
+    assert _err(await _call(env.reader, call({"photo_interval": "H1"}))) == "invalid_format"
+    assert _err(await _call(env.reader, call({"weather_entity": "light.x"}))) == "invalid_format"
+    assert _err(await _call(env.reader, call({"background_style": "NIGHT"}))) == "invalid_format"
+    assert env.store.revision == revision + 1
+
+
 async def test_device_id_bound_to_first_user(hass, env, hass_storage, freezer):
     device_id = new_id()
     _ok(await _register(env.reader, device_id))
@@ -666,3 +697,22 @@ async def test_unload_ends_subscriptions(hass, env):
     assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["event"] == {"resync": True}
     assert len(new_store._listeners) == base + 1
     assert len(store._listeners) == 0
+
+
+async def test_set_writers_refuses_the_tv_user(hass, env):
+    tv = MockUser(name="Home Kiosk TV").add_to_hass(hass)
+    hass.config_entries.async_update_entry(env.entry, data={const.CONF_TV_USER_ID: tv.id})
+    options = dict(env.entry.options)
+
+    for user_ids in ([tv.id], [env.other_user.id, tv.id]):
+        resp = await _call(env.admin, {"type": "home_kiosk/set_writers", "user_ids": user_ids})
+        assert _err(resp) == "tv_user_not_allowed"
+        assert tv.id not in resp["error"]["message"]
+    assert dict(env.entry.options) == options
+
+    # The panel learns which user to leave out of its writer picker.
+    result = _ok(await _call(env.admin, {"type": "home_kiosk/writers"}))
+    assert result == {"user_ids": [env.writer_user.id], "tv_user_id": tv.id}
+    # Other users are still fine.
+    result = _ok(await _call(env.admin, {"type": "home_kiosk/set_writers", "user_ids": [env.other_user.id]}))
+    assert result == {"user_ids": [env.other_user.id]}
