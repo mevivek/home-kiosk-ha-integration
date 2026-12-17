@@ -29,6 +29,7 @@ Requires Home Assistant 2026.10.4 or newer.
   - Kiosk: `night_start` & `night_end` (`time`), `mic_corner` (`select`), `voice_enabled` (`switch`), `clock_style` (`select`), `last_seen` (`sensor`).
   - TV: `background_style` (`select`), `clock_style` (`select`), `weather_entity` (`text`), `last_seen` (`sensor`).
   - `clock_style` (kiosk and TV): `glass` (default) or `luminous`; synced as `GLASS` or `LUMINOUS`.
+  - The Home Assistant device shows the manufacturer and model the display reports (else `Home Kiosk` and `Kiosk`/`TV`), its OS as the hardware version and the app version as the software version.
   - Deleting a registered device in Home Assistant removes it from the integration store.
 - **Sidebar panel (`Home Kiosk`, admin-only):**
   - Manage family dates (sorted by month and day, add/edit/delete with confirmation), toggle festival visibility and art, set household diet, inspect/configure/remove displays, rename each display with its **Edit** button (each card shows the last 4 characters of the device ID to tell displays apart), configure writer users, and view per-user sync rejection counts.
@@ -40,12 +41,13 @@ Every command except the admin-only ones carries `api_version: 1`. Any other ver
 
 | Command | Fields | Result | Who |
 |---|---|---|---|
-| `home_kiosk/register` | `device_id` (uuid4), `kind` (`kiosk`/`tv`), `app_version` | `api_version, device_id, name, settings` | any user (non-writers capped at 3 devices) |
+| `home_kiosk/register` | `device_id` (uuid4), `kind` (`kiosk`/`tv`), `app_version` | `api_version, device_id, name, settings, features` (optional server abilities, e.g. `device_details`; older servers send none) | any user (non-writers capped at 3 devices) |
 | `home_kiosk/snapshot` | | `api_version, epoch, revision, family_dates` (tombstones included), `catalogue, toggles, diet, devices` | any user |
 | `home_kiosk/subscribe` | `after_revision`, `epoch` | one replay event `{revision, changes}` or `{resync: true}`, then one event per revision | any user; at most 3 per connection |
 | `home_kiosk/apply` | `edits` (at most 100) | `revision, rejected` | writers and admins |
 | `home_kiosk/publish_catalogue` | `items` (at most 300) | `revision` | writers and admins |
 | `home_kiosk/device_settings` | `device_id, settings` | `revision` | the device's bound user, or an admin |
+| `home_kiosk/device_details` | `device_id`, optional `manufacturer`, `model`, `os` (each 1-40 characters), `os_api` (1-1000) | `{}`. Invalid values and unknown fields are dropped, not refused; errors `not_found`, `unauthorized` | the device's bound user, or an admin |
 | `home_kiosk/rename_device` | `device_id, name` | `revision` | admin |
 | `home_kiosk/remove_device` | `device_id` | `revision` | admin |
 | `home_kiosk/set_writers` | `user_ids` | `user_ids` | admin |
@@ -114,7 +116,7 @@ The pairing endpoint is the only unauthenticated route and answers only local-ne
 
 ## Privacy
 
-All family dates, catalogue items, toggles, diet settings, and device records stay locally in Home Assistant's `.storage/home_kiosk` store. Logs contain IDs and counts only.
+All family dates, catalogue items, toggles, diet settings, and device records stay locally in Home Assistant's `.storage/home_kiosk` store. Logs contain IDs and counts only. Device details are only what a display reports about itself (manufacturer, model, OS and API level); serial numbers, IMEI, MAC and IP addresses are never stored. Diagnostics include those details and app versions, never device ids or names.
 
 ## Development
 

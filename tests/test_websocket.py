@@ -104,6 +104,7 @@ async def test_register_and_snapshot_roundtrip(hass, env):
         "device_id": device_id,
         "name": "Kiosk",
         "settings": dict(const.KIOSK_DEFAULTS),
+        "features": ["device_details"],
     }
 
     live, gone = new_id(), new_id()
@@ -785,3 +786,101 @@ async def test_set_writers_refuses_the_tv_user(hass, env):
     # Other users are still fine.
     result = _ok(await _call(env.admin, {"type": "home_kiosk/set_writers", "user_ids": [env.other_user.id]}))
     assert result == {"user_ids": [env.other_user.id]}
+
+
+def _details_call(device_id, **fields):
+    return {"type": "home_kiosk/device_details", "api_version": API, "device_id": device_id, **fields}
+
+
+async def test_device_details_own_device_admin_and_refusals(hass, env):
+    device_id = new_id()
+    _ok(await _register(env.reader, device_id))
+    revision = env.store.revision
+
+    # The device's own (non-writer) user: stored, and the answer is {}.
+    result = _ok(
+        await _call(
+            env.reader,
+            _details_call(device_id, manufacturer="Acme", model="Tab 10", os="Android 16", os_api=36),
+        )
+    )
+    assert result == {}
+    assert dict(env.store.get_device(device_id).details) == {
+        "manufacturer": "Acme",
+        "model": "Tab 10",
+        "os": "Android 16",
+        "os_api": 36,
+    }
+    assert env.store.revision == revision + 1
+
+    # Invalid values and unknown fields are dropped, never refused.
+    result = _ok(
+        await _call(
+            env.reader,
+            _details_call(device_id, model="M" * 41, os=7, os_api=True),
+        )
+    )
+    assert result == {}
+    assert env.store.get_device(device_id).details["model"] == "Tab 10"
+    # Unknown fields (a newer app, or anything identifying) are dropped too.
+    result = _ok(
+        await _call(env.reader, _details_call(device_id, serial="ABC", mac="00:00:5e:00:53:01"))
+    )
+    assert result == {}
+    assert set(env.store.get_device(device_id).details) == {"manufacturer", "model", "os", "os_api"}
+
+    # Another user, even a writer, may not report details for this device.
+    assert _err(await _call(env.writer, _details_call(device_id, model="Other"))) == "unauthorized"
+    assert _err(await _call(env.other, _details_call(device_id, model="Other"))) == "unauthorized"
+    assert env.store.get_device(device_id).details["model"] == "Tab 10"
+
+    # An admin may.
+    _ok(await _call(env.admin, _details_call(device_id, model="Tab 11")))
+    assert env.store.get_device(device_id).details["model"] == "Tab 11"
+
+    # Unknown device, bad id, missing id, wrong API version.
+    assert _err(await _call(env.reader, _details_call(new_id(), model="X"))) == "not_found"
+    assert _err(await _call(env.reader, _details_call("not-a-uuid", model="X"))) == "invalid_format"
+    resp = await _call(env.reader, {"type": "home_kiosk/device_details", "api_version": API})
+    assert _err(resp) == "invalid_format"
+    resp = await _call(
+        env.reader, {**_details_call(device_id, model="X"), "api_version": API + 1}
+    )
+    assert _err(resp) == "api_version_mismatch"
+
+
+async def test_device_details_reach_snapshot_and_device_registry(hass, env):
+    device_id = new_id()
+    _ok(await _register(env.writer, device_id, kind="tv", app_version="2.0"))
+    await hass.async_block_till_done()
+    dev_reg = dr.async_get(hass)
+    ha_device = dev_reg.async_get_device_by_identifier((DOMAIN, device_id), env.entry.entry_id)
+    # Nothing reported yet: the integration's own labels.
+    assert (ha_device.manufacturer, ha_device.model, ha_device.hw_version) == ("Home Kiosk", "TV", None)
+    assert ha_device.sw_version == "2.0"
+
+    _ok(
+        await _call(
+            env.writer,
+            _details_call(device_id, manufacturer="Acme", model="Stick 4K", os="Android TV 14", os_api=34),
+        )
+    )
+    await hass.async_block_till_done()
+    ha_device = dev_reg.async_get_device_by_identifier((DOMAIN, device_id), env.entry.entry_id)
+    assert (ha_device.manufacturer, ha_device.model, ha_device.hw_version) == (
+        "Acme",
+        "Stick 4K",
+        "Android TV 14",
+    )
+    assert ha_device.sw_version == "2.0"
+
+    snap = _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API}))
+    device = next(d for d in snap["devices"] if d["device_id"] == device_id)
+    assert device["details"] == {
+        "manufacturer": "Acme",
+        "model": "Stick 4K",
+        "os": "Android TV 14",
+        "os_api": 34,
+    }
+    assert isinstance(device["registered_at"], str)
+    assert "owner_user_id" not in device

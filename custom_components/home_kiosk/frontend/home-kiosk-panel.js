@@ -142,6 +142,42 @@ export function relativeTime(iso, now) {
   return `${days} ${days === 1 ? "day" : "days"} ago`;
 }
 
+const NOT_REPORTED = "Not reported";
+
+function reportedText(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : NOT_REPORTED;
+}
+
+/** [label, value] rows for the "Device details" disclosure. Never throws on missing or odd data. */
+export function deviceDetailRows(device, now) {
+  const d = device && typeof device === "object" ? device : {};
+  const details = d.details && typeof d.details === "object" && !Array.isArray(d.details) ? d.details : {};
+  const api = Number.isInteger(details.os_api) ? details.os_api : null;
+  const os = typeof details.os === "string" ? details.os.trim() : "";
+  let osText = NOT_REPORTED;
+  if (os) osText = api !== null ? `${os} (API ${api})` : os;
+  else if (api !== null) osText = `API ${api}`;
+
+  const short = shortDeviceId(d.device_id);
+  let registered = NOT_REPORTED;
+  if (d.registered_at) {
+    const when = new Date(d.registered_at);
+    if (!Number.isNaN(when.getTime())) {
+      registered = when.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    }
+  }
+  const seen = relativeTime(d.last_seen, now instanceof Date ? now : new Date());
+  return [
+    ["Manufacturer", reportedText(details.manufacturer)],
+    ["Model", reportedText(details.model)],
+    ["OS", osText],
+    ["App version", reportedText(d.app_version)],
+    ["Device ID", short ? `ending ${short}` : NOT_REPORTED],
+    ["First registered", registered],
+    ["Last seen", seen || NOT_REPORTED],
+  ];
+}
+
 /* ---------- DOM helpers ---------- */
 
 function el(tag, className, text) {
@@ -182,6 +218,7 @@ const ICONS = {
   alert: "M12 9v4M12 16.5v.5M12 3l10 18H2z",
   check: "M5 12.5l4.5 4.5L19 7.5",
   menu: "M4 7h16M4 12h16M4 17h16",
+  chevron: "M9 6l6 6-6 6",
 };
 
 const iconCache = new Map();
@@ -1120,6 +1157,40 @@ const STYLE = `
   .error-state strong { font-family: var(--hk-serif); font-weight: 400; font-size: 26px; }
   .error-state p { margin: 0; color: var(--hk-muted); }
 
+  /* Device details */
+  .device-details { margin-top: 14px; border-top: 1px solid var(--hk-line); padding-top: 6px; }
+  .device-details summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 6px;
+    margin-left: -6px;
+    border-radius: 8px;
+    cursor: pointer;
+    color: var(--hk-muted);
+    font-size: 14px;
+    list-style: none;
+  }
+  .device-details summary::-webkit-details-marker { display: none; }
+  .device-details summary:hover { color: var(--hk-text); }
+  .device-details summary:focus-visible { outline: 2px solid var(--hk-accent); outline-offset: 2px; }
+  .device-details summary .icon { width: 16px; height: 16px; transition: transform 150ms ease; }
+  .device-details[open] summary .icon { transform: rotate(90deg); }
+  @media (prefers-reduced-motion: reduce) {
+    .device-details summary .icon { transition: none; }
+  }
+  .detail-list {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 6px 20px;
+    margin: 4px 0 8px;
+    font-size: 14px;
+  }
+  .detail-list dt { color: var(--hk-muted); }
+  .detail-list dd { margin: 0; color: var(--hk-text); overflow-wrap: anywhere; }
+  .detail-list dd.unreported { color: var(--hk-muted); }
+
   /* Narrow */
   .menu-btn { display: none; margin: 2px 0 0 -8px; }
   :host([narrow]) .menu-btn { display: inline-grid; }
@@ -1170,6 +1241,8 @@ const STYLE = `
     }
     .device-head .btn.danger-text { min-width: 38px; padding: 0 8px; }
     .rename.rename-open input.name-input { flex: 1 1 100%; }
+    .detail-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .detail-list dd { margin-bottom: 8px; }
   }
 `;
 
@@ -1189,6 +1262,7 @@ class HomeKioskPanel extends BaseElement {
     this._rejections = {};
     this._editingDateId = null;
     this._editDraft = null;
+    this._detailsOpen = new Set();
     this._renameId = null;
     this._renameDraft = "";
     this._renameError = "";
@@ -2384,7 +2458,20 @@ class HomeKioskPanel extends BaseElement {
       );
     }
 
-    return h("section", { class: "section", "aria-label": d.name }, head, body.childElementCount ? body : null);
+    const list = h("dl", { class: "detail-list" });
+    for (const [label, value] of deviceDetailRows(d, new Date())) {
+      list.append(h("dt", { text: label }), h("dd", { class: value === "Not reported" ? "unreported" : "", text: value }));
+    }
+    const more = h("details", { class: "device-details", open: this._detailsOpen.has(d.device_id) },
+      h("summary", { dataset: fk("details") }, icon("chevron"), "Device details"),
+      list,
+    );
+    more.addEventListener("toggle", () => {
+      if (more.open) this._detailsOpen.add(d.device_id);
+      else this._detailsOpen.delete(d.device_id);
+    });
+
+    return h("section", { class: "section", "aria-label": d.name }, head, body.childElementCount ? body : null, more);
   }
 
   async _saveDeviceSetting(deviceId, partial) {

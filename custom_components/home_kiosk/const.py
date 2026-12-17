@@ -47,6 +47,15 @@ NAME_MAX: Final = 60
 DEVICE_NAME_MAX: Final = 40
 LABEL_MAX: Final = 80
 APP_VERSION_MAX: Final = 40
+# Device details a display reports about itself (home_kiosk/device_details).
+# Read-only facts: never serials, IMEI, MAC or IP addresses.
+DEVICE_DETAIL_TEXT_KEYS: Final = ("manufacturer", "model", "os")
+DEVICE_DETAIL_TEXT_MAX: Final = 40
+DEVICE_DETAIL_OS_API_MIN: Final = 1
+DEVICE_DETAIL_OS_API_MAX: Final = 1000
+# Optional abilities this server has, sent in the register result.
+FEATURE_DEVICE_DETAILS: Final = "device_details"
+SERVER_FEATURES: Final = (FEATURE_DEVICE_DETAILS,)
 YEAR_MIN: Final = 1900
 YEAR_MAX: Final = 2100
 

@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 const panelPath = process.argv[2];
 const {
   nextOccurrence, daysUntil, countdownText, milestoneText, upcomingDates, relativeTime,
-  displayNameError, shortDeviceId,
+  displayNameError, shortDeviceId, deviceDetailRows,
 } = await import(pathToFileURL(panelPath).href);
 
 const ymd = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()];
@@ -65,3 +65,39 @@ assert.equal(shortDeviceId(null), "");
 assert.equal(shortDeviceId(12345), "");
 
 console.log("panel helpers ok");
+
+// Device details rows.
+{
+  const now = new Date("2026-12-17T10:00:00Z");
+  const full = {
+    device_id: "0f8fad5b-d9cb-469f-a165-70867728950e",
+    app_version: "1.0",
+    registered_at: "2026-12-01T08:00:00Z",
+    last_seen: "2026-12-17T09:55:00Z",
+    details: { manufacturer: "Acme", model: "Tab 10", os: "Android 16", os_api: 36 },
+  };
+  const rows = deviceDetailRows(full, now);
+  assert.deepEqual(rows.map((r) => r[0]), [
+    "Manufacturer", "Model", "OS", "App version", "Device ID", "First registered", "Last seen",
+  ]);
+  const byLabel = Object.fromEntries(rows);
+  assert.equal(byLabel["Manufacturer"], "Acme");
+  assert.equal(byLabel["Model"], "Tab 10");
+  assert.equal(byLabel["OS"], "Android 16 (API 36)");
+  assert.equal(byLabel["App version"], "1.0");
+  assert.equal(byLabel["Device ID"], "ending 950e");
+  assert.ok(!rows.some((r) => r[1].includes("0f8fad5b")));
+  assert.match(byLabel["First registered"], /2026/);
+  assert.equal(byLabel["Last seen"], "5 min ago");
+
+  const bare = Object.fromEntries(deviceDetailRows({ device_id: "abcd1234", registered_at: null, last_seen: null }, now));
+  for (const k of ["Manufacturer", "Model", "OS", "First registered", "Last seen", "App version"]) {
+    assert.equal(bare[k], "Not reported");
+  }
+  assert.doesNotThrow(() => deviceDetailRows({ device_id: "abcd1234", details: null }, now));
+  assert.doesNotThrow(() => deviceDetailRows({ device_id: "abcd1234", details: "oops" }, now));
+  assert.doesNotThrow(() => deviceDetailRows(null, now));
+  assert.equal(Object.fromEntries(deviceDetailRows({ details: { os_api: 34 } }, now))["OS"], "API 34");
+  assert.equal(Object.fromEntries(deviceDetailRows({ details: { os_api: "36" } }, now))["OS"], "Not reported");
+  assert.equal(Object.fromEntries(deviceDetailRows({ registered_at: "garbage" }, now))["First registered"], "Not reported");
+}

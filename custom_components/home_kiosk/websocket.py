@@ -4,8 +4,10 @@ This is the security boundary for the shared household data:
 
 - Any signed-in user may read (`snapshot`, `subscribe`) and register a device.
 - A device id is bound to the first user that registers it. Only that user
-  may register it again or change its settings; admins may change any
-  device's settings.
+  may register it again, change its settings or report its details
+  (`device_details`); admins may do the last two for any device.
+- The `register` result lists the server's optional `features` (for example
+  `device_details`), so an app sends only what the server understands.
 - Shared data (`apply`, `publish_catalogue`) is written only by users in the
   entry's `writer_user_ids` option, read live on every call, and by admins.
 - `rename_device`, `remove_device`, `set_writers` and `sync_status` are admin only.
@@ -43,6 +45,7 @@ from .const import (
     APP_VERSION_MAX,
     CONF_TV_USER_ID,
     CONF_WRITER_USER_IDS,
+    DEVICE_DETAIL_TEXT_KEYS,
     DEVICE_NAME_MAX,
     DOMAIN,
     EPOCH_MAX,
@@ -62,6 +65,7 @@ from .const import (
     MAX_SETTINGS_KEYS,
     MAX_SUBSCRIPTIONS_PER_CONNECTION,
     MAX_WRITERS,
+    SERVER_FEATURES,
 )
 from .models import validate_uuid4
 from .pairing import DATA_PAIRING, PairingError, PairingManager
@@ -215,14 +219,19 @@ def _command(
     admin: bool = False,
     writer: bool = False,
     api_version_required: bool = True,
+    drop_unknown_fields: bool = False,
 ) -> Callable[[_Handler], websocket_api.const.WebSocketCommandHandler]:
     """Register a command whose fields are checked here, not by Home Assistant.
 
     Order: admin (by Home Assistant), API version, store loaded, writer,
     then the fields. A caller without the right gets `unauthorized` before
-    any field is looked at.
+    any field is looked at. Unknown fields are refused, unless
+    `drop_unknown_fields` (for app-reported facts newer apps may extend).
     """
-    schema = vol.Schema({vol.Optional("api_version"): object, **fields})
+    schema = vol.Schema(
+        {vol.Optional("api_version"): object, **fields},
+        extra=vol.REMOVE_EXTRA if drop_unknown_fields else vol.PREVENT_EXTRA,
+    )
     outer = probatio.All(
         probatio.Schema({probatio.Required("type"): command}, extra=probatio.ALLOW_EXTRA)
     )
@@ -292,6 +301,7 @@ async def ws_register(hass, connection, msg_id, data, entry, store) -> None:
             "device_id": device.device_id,
             "name": device.name,
             "settings": dict(device.settings),
+            "features": list(SERVER_FEATURES),
         },
     )
 
@@ -314,6 +324,29 @@ async def ws_device_settings(hass, connection, msg_id, data, entry, store) -> No
         raise _Refused(ERR_UNAUTHORIZED)
     revision = await store.async_set_device_settings(device_id, data["settings"])
     connection.send_result(msg_id, {"revision": revision})
+
+
+@_command(
+    "home_kiosk/device_details",
+    {
+        vol.Required("device_id"): _str_max(_ID_MAX),
+        # Checked and cleaned in the store: a bad value is dropped, not refused.
+        **{vol.Optional(key): object for key in (*DEVICE_DETAIL_TEXT_KEYS, "os_api")},
+    },
+    drop_unknown_fields=True,
+)
+async def ws_device_details(hass, connection, msg_id, data, entry, store) -> None:
+    """Record what a display reports about itself: its bound user, or an admin."""
+    device_id = validate_uuid4(data["device_id"])
+    device = store.get_device(device_id)
+    if device is None:
+        raise _Refused(ERR_NOT_FOUND)
+    user = connection.user
+    if not user.is_admin and (device.owner_user_id is None or device.owner_user_id != user.id):
+        raise _Refused(ERR_UNAUTHORIZED)
+    details = {key: value for key, value in data.items() if key != "device_id"}
+    await store.async_set_device_details(device_id, details)
+    connection.send_result(msg_id, {})
 
 
 # ---------------------------------------------------------------------- reading
@@ -535,6 +568,7 @@ async def ws_pair_cancel_all(hass, connection, msg_id, data, entry, store) -> No
 _COMMANDS = (
     ws_register,
     ws_device_settings,
+    ws_device_details,
     ws_snapshot,
     ws_subscribe,
     ws_apply,

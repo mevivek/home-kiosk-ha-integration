@@ -203,3 +203,13 @@ def test_panel_phone_layout_and_scrollable_tabs():
     assert "scrollIntoView" in source
     assert "fade-end" in source and "fade-start" in source
     assert 'typeof ResizeObserver !== "undefined"' in source
+
+
+def test_panel_shows_device_details():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "Device details" in source
+    assert "Not reported" in source
+    assert "deviceDetailRows" in source
+    assert "registered_at" in source
+    assert "d.remote" not in source
+    assert "text: d.device_id" not in source

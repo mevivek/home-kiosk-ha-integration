@@ -32,18 +32,22 @@ def _sync_device_registry(
     dev_reg = dr.async_get(hass)
     current = {device.device_id: device for device in store.devices}
     for device in current.values():
+        # What the display reported about itself, else the integration's own labels.
+        wanted = {
+            "name": device.name,
+            "manufacturer": device.details.get("manufacturer") or "Home Kiosk",
+            "model": device.details.get("model")
+            or ("Kiosk" if device.kind == DEVICE_KIND_KIOSK else "TV"),
+            "sw_version": device.app_version,
+            "hw_version": device.details.get("os"),
+        }
         reg_dev = dev_reg.async_get_or_create(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, device.device_id)},
-            name=device.name,
-            manufacturer="Home Kiosk",
-            model="Kiosk" if device.kind == DEVICE_KIND_KIOSK else "TV",
-            sw_version=device.app_version,
+            **wanted,
         )
-        if reg_dev.name != device.name or reg_dev.sw_version != device.app_version:
-            dev_reg.async_update_device(
-                reg_dev.id, name=device.name, sw_version=device.app_version
-            )
+        if any(getattr(reg_dev, key) != value for key, value in wanted.items()):
+            dev_reg.async_update_device(reg_dev.id, **wanted)
 
     hub_identifier = (DOMAIN, entry.entry_id)
     for reg_dev in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):

@@ -59,6 +59,7 @@ from .const import (
 from .models import (
     Device,
     FamilyDate,
+    clean_device_details,
     default_settings,
     normalize_settings,
     validate_app_version,
@@ -494,6 +495,7 @@ class KioskStore:
                 last_seen=now,
                 app_version=app_version,
                 owner_user_id=user_id,
+                registered_at=now,
             )
             _LOGGER.debug("Registered new %s device %s", kind, device_id)
         self._devices[device_id] = device
@@ -526,6 +528,21 @@ class KioskStore:
         if not clean:
             return self._revision
         updated = replace(device, settings={**device.settings, **clean})
+        self._devices[device_id] = updated
+        return self._commit([{"type": "device", "device": updated.as_dict()}])
+
+    async def async_set_device_details(self, device_id: str, details: dict) -> int:
+        """Record what a display reports about itself (manufacturer, model, os, os_api).
+
+        Invalid values are dropped, never refused. Valid ones replace the stored
+        value of the same key; keys not sent keep their stored value. Unchanged
+        details are not a new revision.
+        """
+        device = self._device(device_id)
+        merged = {**device.details, **clean_device_details(details)}
+        if merged == dict(device.details):
+            return self._revision
+        updated = replace(device, details=merged)
         self._devices[device_id] = updated
         return self._commit([{"type": "device", "device": updated.as_dict()}])
 
@@ -602,6 +619,7 @@ class KioskStore:
                 last_seen=now,
                 app_version=None,
                 owner_user_id=user_id,
+                registered_at=now,
             )
             _LOGGER.debug("Paired new tv device %s", device_id)
         self._devices[device_id] = device
