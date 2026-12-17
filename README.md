@@ -31,6 +31,7 @@ Requires Home Assistant 2026.10.4 or newer.
   - Deleting a registered device in Home Assistant removes it from the integration store.
 - **Sidebar panel (`Home Kiosk`, admin-only):**
   - Manage family dates (sorted by month and day, add/edit/delete with confirmation), toggle festival visibility and art, set household diet, inspect/rename/configure/remove displays, configure writer users, and view per-user sync rejection counts.
+  - A **Coming up** strip shows the next four family dates with a countdown. Four tabs: **Family dates**, **Displays** (Pair a display, then each kiosk and TV with its settings), **Festivals** and **Household** (diet, who can edit, refused edits). Works in light and dark themes and on phones.
 
 ## WebSocket API (version 1)
 
@@ -62,10 +63,10 @@ When the integration is unloaded or reloaded, every subscription receives `{resy
 The Home Kiosk TV app pairs with a 6-digit code instead of a typed token:
 
 1. On the TV app's setup screen, enter the Home Assistant address (or pick it from the list). The TV asks Home Assistant for a code and shows it.
-2. In Home Assistant, open the **Home Kiosk** sidebar panel (admin only), go to **Pair a display**, type the code shown on the TV, give the display a name (1-40 characters) and approve.
+2. In Home Assistant, open the **Home Kiosk** sidebar panel (admin only), open the **Displays** tab, go to **Pair a display**, type the code shown on the TV, give the display a name (1-40 characters) and approve.
 3. The TV receives a long-lived token once and starts showing Home. The token belongs to a dedicated user named `Home Kiosk TV`, created on first pairing. That user is not an admin and may only sign in from the local network. It is never a writer, so it cannot change Home Kiosk data, but like any non-admin Home Assistant user its token can read entity states and call services.
 
-To cut a TV off, remove the display in the panel's Devices list (or on its device page in Home Assistant): that revokes its token at once. To cut off every TV, deactivate or delete the `Home Kiosk TV` user under **Settings > People > Users**. Removing the integration deletes that user and every TV token with it.
+To cut a TV off, remove the display in the panel's **Displays** tab (or on its device page in Home Assistant): that revokes its token at once. To cut off every TV, deactivate or delete the `Home Kiosk TV` user under **Settings > People > Users**. Removing the integration deletes that user and every TV token with it.
 
 The TV talks to `POST /api/home_kiosk/pair` with JSON (`start`, `poll`, `cancel`):
 
@@ -76,7 +77,7 @@ The TV talks to `POST /api/home_kiosk/pair` with JSON (`start`, `poll`, `cancel`
 - A TV with a different `api_version` gets `426 api_version`.
 - While the integration is unloaded or reloading, the endpoint answers `404 {"error":"not_loaded"}`.
 
-The panel never lists codes: read the code on the TV. Use **Cancel all** to close every open pairing. The TV's token is long-lived (10 years). It is revoked when the TV pairs again and when you remove the display, either in the panel's Devices list or on the device's page in Home Assistant; a removed TV loses access immediately.
+The panel never lists codes: read the code on the TV. Use **Cancel all** to close every open pairing. The TV's token is long-lived (10 years). It is revoked when the TV pairs again and when you remove the display, either in the panel's **Displays** tab or on the device's page in Home Assistant; a removed TV loses access immediately.
 
 ### TV settings
 
