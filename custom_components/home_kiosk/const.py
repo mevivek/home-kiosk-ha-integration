@@ -66,6 +66,8 @@ ANNOUNCE_TEXT_MAX: Final = 200
 MAX_ANNOUNCEMENTS: Final = 20
 ANNOUNCE_DURATION_MAX_S: Final = 30 * 24 * 3600
 ANNOUNCE_TARGETS_ALL: Final = "all"
+# Messages sent with Home Assistant's notify action show for one hour.
+NOTIFY_ANNOUNCE_DURATION_S: Final = 3600
 YEAR_MIN: Final = 1900
 YEAR_MAX: Final = 2100
 
@@ -203,4 +205,5 @@ PLATFORMS: Final = [
     Platform.TIME,
     Platform.TEXT,
     Platform.SENSOR,
+    Platform.NOTIFY,
 ]

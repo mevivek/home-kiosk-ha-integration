@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Each kiosk and TV has a `notify` entity named after it, so Home Assistant's **Send a notification message** action (`notify.send_message`) sends it a Home Kiosk message. The message shows for one hour and is not spoken; a title is put in front (`Title: message`) within the 200-character limit. Sending to several displays makes one message per display. Only administrators, users allowed to edit Home Kiosk and automations may send; others are refused with a fixed message. Message text is never logged.
+
 ## 0.4.2
 
 Messages to displays
