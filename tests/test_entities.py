@@ -218,6 +218,7 @@ async def test_tv_background_select_and_weather_text_entities(hass, setup):
         f"home_kiosk_{tv_id}_clock_style",
         f"home_kiosk_{tv_id}_weather_entity",
         f"home_kiosk_{tv_id}_last_seen",
+        f"home_kiosk_{tv_id}_notify",
     }
     style_eid = ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, f"home_kiosk_{tv_id}_background_style")
     weather_eid = ent_reg.async_get_entity_id(Platform.TEXT, DOMAIN, f"home_kiosk_{tv_id}_weather_entity")

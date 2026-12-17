@@ -28,6 +28,7 @@ Requires Home Assistant 2026.10.4 or newer.
 - **Per registered display (`Kiosk` or `TV`):**
   - Kiosk: `night_start` & `night_end` (`time`), `mic_corner` (`select`), `voice_enabled` (`switch`), `clock_style` (`select`), `last_seen` (`sensor`).
   - TV: `background_style` (`select`), `clock_style` (`select`), `weather_entity` (`text`), `last_seen` (`sensor`).
+  - Kiosk and TV: a `notify` entity named after the display (for example `notify.kitchen_kiosk`) for Home Assistant's **Send a notification message** action.
   - `clock_style` (kiosk and TV): `glass` (default) or `luminous`; synced as `GLASS` or `LUMINOUS`.
   - The Home Assistant device shows the manufacturer and model the display reports (else `Home Kiosk` and `Kiosk`/`TV`), its OS as the hardware version and the app version as the software version.
   - Deleting a registered device in Home Assistant removes it from the integration store.
@@ -124,9 +125,11 @@ The pairing endpoint is the only unauthenticated route and answers only local-ne
 
 Send a short message to the displays from the **Displays** tab (**Send a message**) or with the `home_kiosk.announce` action in an automation: text (1-200 characters), which displays (all, or chosen ones), how long it shows (up to 30 days, or until cancelled), and whether displays also speak it. Only administrators, users allowed to edit Home Kiosk and automations may send. A display can dismiss a message for itself. At most 20 messages are active at once.
 
+Home Assistant's own **Send a notification message** action (`notify.send_message`) works too: target a display's notify entity (or several, or an area). Each display gets the message for one hour, not spoken; a title is put in front of the message (`Title: message`), and the 200-character limit includes it. The same people may send: administrators, users allowed to edit Home Kiosk, and automations; anyone else is refused. Each target display gets its own message and uses one of the 20 slots, so near the limit a call to several displays can reach some and fail for the rest. For spoken messages or another duration, use `home_kiosk.announce`.
+
 ## Privacy
 
-All family dates, catalogue items, toggles, diet settings, and device records stay locally in Home Assistant's `.storage/home_kiosk` store. Logs contain IDs and counts only; message text is never logged and diagnostics show only how many messages are active. Device details are only what a display reports about itself (manufacturer, model, OS and API level); serial numbers, IMEI, MAC and IP addresses are never stored. Diagnostics include those details and app versions, never device ids or names.
+All family dates, catalogue items, toggles, diet settings, and device records stay locally in Home Assistant's `.storage/home_kiosk` store. Logs contain IDs and counts only; message text is never logged by Home Kiosk and diagnostics show only how many messages are active. Home Assistant itself records every action call's data on its event bus, so the recorder may keep the text of `home_kiosk.announce` and `notify.send_message` calls like any other action. Device details are only what a display reports about itself (manufacturer, model, OS and API level); serial numbers, IMEI, MAC and IP addresses are never stored. Diagnostics include those details and app versions, never device ids or names.
 
 ## Development
 
