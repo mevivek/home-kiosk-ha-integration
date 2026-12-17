@@ -6,6 +6,7 @@
 - The panel's **New photo every** control is removed.
 - Displays can be renamed from the panel: each display card has an **Edit** button (or click the name). Enter saves, Esc cancels, and errors show next to the field. The name is 1 to 40 characters. Renaming also renames the Home Assistant device.
 - Each display card shows the last 4 characters of its device ID next to the kind, app version and last seen, so two displays with the same name can be told apart.
+- Loading the store ignores device keys it does not know, so a later release's additions never stop it from loading.
 - Displays tab no longer assumes a TV: connected displays are listed first, and pairing is an optional **Pair a TV** action that opens the pairing form below the list. A banner at the top says "A TV is waiting to be paired." with a **Pair now** button when one is waiting. The pairing name starts empty (placeholder "e.g. Living room") and the intro text is neutral. Phone layout fixes: night hours stack on narrow screens, **Remove** stays in the card header (icon only on very narrow screens), and TV background tiles fit the card. The tab bar scrolls sideways on phones with a fade at the edge that has hidden tabs.
 
 ## 0.4.0

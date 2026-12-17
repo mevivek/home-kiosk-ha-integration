@@ -784,3 +784,28 @@ async def test_load_drops_stored_photo_interval(hass, hass_storage):
     }
     # The kiosk drops its stored photo interval too and keeps the defaults.
     assert dict(store.get_device(kiosk_id).settings) == dict(const.KIOSK_DEFAULTS)
+
+
+async def test_load_ignores_device_keys_from_a_newer_release(hass, hass_storage):
+    kiosk_id = new_id()
+    hass_storage[const.STORAGE_KEY] = {
+        "version": const.STORAGE_VERSION,
+        "key": const.STORAGE_KEY,
+        "data": {
+            "revision": 2,
+            "devices": [
+                {
+                    "device_id": kiosk_id,
+                    "kind": "kiosk",
+                    "name": "Kiosk",
+                    "settings": {},
+                    "last_seen": None,
+                    "app_version": "1.0",
+                    "owner_user_id": "u1",
+                    "something_newer": {"x": 1},
+                }
+            ],
+        },
+    }
+    store = await _store(hass)
+    assert store.get_device(kiosk_id).name == "Kiosk"
