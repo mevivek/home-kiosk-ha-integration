@@ -1,13 +1,20 @@
 # Changelog
 
-## Unreleased (0.4.2)
+## 0.4.2
 
+Messages to displays
 - Messages to displays: send a short message from the **Displays** tab (**Send a message**, below the display cards) or the new `home_kiosk.announce` action. Choose all displays or some, how long it shows (5 minutes, 1 hour, until midnight or until cancelled in the panel; up to 30 days from the action) and whether displays also speak it. Active messages are listed under **Showing now** with which displays dismissed them, and can be cancelled. At most 20 are active.
 - New WebSocket commands `home_kiosk/announce`, `home_kiosk/announcement_cancel` and `home_kiosk/announcements` (writers and admins) and `home_kiosk/announcement_dismiss` (the display's own user). `snapshot` and `subscribe` accept an optional `device_id` and then carry that display's announcements; subscribe sends them as `{announcements: [...]}` events without a revision. The register `features` lists `announcements`. Older apps that send no `device_id` see no change, so `API_VERSION` stays `1`.
 - Announcements are saved with the rest of the data but never change the revision or epoch. Message text is never logged, and diagnostics show only a count.
+
+Festival art
 - Catalogue items may carry an optional `art` kind: `scene` (its own festival art), `sparkle` (a simple sparkle) or `none` (no art, for solemn days such as Muharram). The register result's `features` now includes `art_kinds`, and kiosks send `art` only when it is listed, because 0.4.1 and earlier refuse a catalogue with unknown item keys. An unknown `art` value is dropped and the item is kept. Additive, so `API_VERSION` stays `1`.
 - Art is never shown as on for an item with art kind `none`: a client may still turn it on and the choice is stored, but the snapshot, live changes and the item's Home Assistant art switch (now unavailable) report it as off.
 - Festivals tab: an item's **Art** switch is disabled until its **On Home** is on, with the hint "Turn on 'On Home' first" (visible text on phones; the stored art choice is kept). Items with no art show "No art" instead of a switch, and sparkle-only items show "Simple sparkle".
+
+Compatibility
+- All changes are additive, so `API_VERSION` stays `1`. The register `features` list is now `device_details`, `art_kinds` and `announcements`.
+- Going back to 0.4.1 still loads. It does not read saved announcements, so they are lost on its next save, and it passes the catalogue `art` field through unchanged.
 
 ## 0.4.1
 
