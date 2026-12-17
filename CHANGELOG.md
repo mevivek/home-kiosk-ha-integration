@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (0.4.2)
+
+- Catalogue items may carry an optional `art` kind: `scene` (its own festival art), `sparkle` (a simple sparkle) or `none` (no art, for solemn days such as Muharram). The register result's `features` now includes `art_kinds`, and kiosks send `art` only when it is listed, because 0.4.1 and earlier refuse a catalogue with unknown item keys. An unknown `art` value is dropped and the item is kept. Additive, so `API_VERSION` stays `1`.
+- Art is never shown as on for an item with art kind `none`: a client may still turn it on and the choice is stored, but the snapshot, live changes and the item's Home Assistant art switch (now unavailable) report it as off.
+- Festivals tab: an item's **Art** switch is disabled until its **On Home** is on, with the hint "Turn on 'On Home' first" (visible text on phones; the stored art choice is kept). Items with no art show "No art" instead of a switch, and sparkle-only items show "Simple sparkle".
+
 ## 0.4.1
 
 Displays tab

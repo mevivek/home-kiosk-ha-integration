@@ -55,7 +55,9 @@ DEVICE_DETAIL_OS_API_MIN: Final = 1
 DEVICE_DETAIL_OS_API_MAX: Final = 1000
 # Optional abilities this server has, sent in the register result.
 FEATURE_DEVICE_DETAILS: Final = "device_details"
-SERVER_FEATURES: Final = (FEATURE_DEVICE_DETAILS,)
+# Catalogue items may carry `art` (see ART_KINDS).
+FEATURE_ART_KINDS: Final = "art_kinds"
+SERVER_FEATURES: Final = (FEATURE_DEVICE_DETAILS, FEATURE_ART_KINDS)
 YEAR_MIN: Final = 1900
 YEAR_MAX: Final = 2100
 
@@ -72,6 +74,12 @@ TOGGLE_SCOPE_FESTIVAL: Final = "festival"
 TOGGLE_SCOPE_HOLIDAY: Final = "holiday"
 TOGGLE_SCOPE_ART: Final = "art"
 TOGGLE_SCOPE_ART_ALL: Final = "art_all"
+# What festival art a catalogue item gets on the kiosk: its own scene, a
+# simple sparkle, or none at all (solemn days). Optional on an item.
+ART_KIND_SCENE: Final = "scene"
+ART_KIND_SPARKLE: Final = "sparkle"
+ART_KIND_NONE: Final = "none"
+ART_KINDS: Final = (ART_KIND_SCENE, ART_KIND_SPARKLE, ART_KIND_NONE)
 TOGGLE_ID_SCOPES: Final = (TOGGLE_SCOPE_FESTIVAL, TOGGLE_SCOPE_HOLIDAY, TOGGLE_SCOPE_ART)
 
 # Edit operations accepted by KioskStore.async_apply.

@@ -34,6 +34,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     API_VERSION,
+    ART_KIND_NONE,
     CHANGE_LOG_SIZE,
     DEFAULT_DEVICE_NAMES,
     DEFAULT_DIET,
@@ -53,6 +54,7 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
     TOGGLE_ID_SCOPES,
+    TOGGLE_SCOPE_ART,
     TOGGLE_SCOPE_ART_ALL,
     TOMBSTONE_TTL,
 )
@@ -236,10 +238,35 @@ class KioskStore:
         if scope == TOGGLE_SCOPE_ART_ALL:
             entry = self._toggles.get(TOGGLE_SCOPE_ART_ALL)
             return default if entry is None else bool(entry.get("on", default))
+        if scope == TOGGLE_SCOPE_ART and toggle_id in self._no_art_ids():
+            return False
         scoped = self._toggles.get(scope, {})
         if toggle_id is None or toggle_id not in scoped:
             return default
         return bool(scoped[toggle_id].get("on", default))
+
+    def art_kind(self, item_id: str) -> str | None:
+        """The catalogue item's art kind (`scene`, `sparkle`, `none`), or None if not given."""
+        for item in self._catalogue:
+            if item["id"] == item_id:
+                return item.get("art")
+        return None
+
+    def _no_art_ids(self) -> set[str]:
+        """Catalogue ids whose art kind is `none` (solemn days: never art)."""
+        return {item["id"] for item in self._catalogue if item.get("art") == ART_KIND_NONE}
+
+    def _shown_toggles(self) -> dict[str, Any]:
+        """Toggles as clients see them: art is never on for an item with no art.
+
+        The stored value is kept, so it comes back if the item's art kind changes.
+        """
+        toggles = copy.deepcopy(self._toggles)
+        art = toggles.get(TOGGLE_SCOPE_ART, {})
+        for item_id in self._no_art_ids():
+            if item_id in art:
+                art[item_id]["on"] = False
+        return toggles
 
     @property
     def rejection_counts(self) -> MappingProxyType[str, int]:
@@ -254,7 +281,7 @@ class KioskStore:
             "revision": self._revision,
             "family_dates": [d.as_dict() for d in self._dates.values()],
             "catalogue": copy.deepcopy(self._catalogue),
-            "toggles": copy.deepcopy(self._toggles),
+            "toggles": self._shown_toggles(),
             "diet": dict(self._diet),
             "devices": [d.as_dict() for d in self._devices.values()],
         }
@@ -403,8 +430,10 @@ class KioskStore:
         if toggle_id not in scoped and len(scoped) >= MAX_CATALOGUE:
             raise vol.Invalid("too_many_toggles")
         scoped[toggle_id] = {"on": on, "updated_at": now}
+        # Accepted and stored, but art for an item with no art is never shown as on.
+        shown = on and not (scope == TOGGLE_SCOPE_ART and toggle_id in self._no_art_ids())
         return [
-            {"type": "toggle", "scope": scope, "id": toggle_id, "on": on, "updated_at": now}
+            {"type": "toggle", "scope": scope, "id": toggle_id, "on": shown, "updated_at": now}
         ]
 
     def _set_diet(self, edit: dict, now: str) -> list[dict[str, Any]]:

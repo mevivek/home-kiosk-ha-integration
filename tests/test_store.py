@@ -896,3 +896,49 @@ async def test_load_ignores_device_keys_from_a_newer_release(hass, hass_storage)
     }
     store = await _store(hass)
     assert store.get_device(kiosk_id).name == "Kiosk"
+
+
+def _fest(cid, art=None, kind="festival"):
+    item = {"id": cid, "kind": kind, "label_en": cid.title(), "label_hi": cid, "default_on": True}
+    if art is not None:
+        item["art"] = art
+    return item
+
+
+async def test_art_never_shown_on_for_items_with_no_art(hass):
+    store = await _store(hass)
+    await store.async_publish_catalogue(
+        [_fest("muharram", "none", kind="holiday"), _fest("diwali", "scene"), _fest("onam", "sparkle"), _fest("holi")]
+    )
+    assert store.art_kind("muharram") == "none"
+    assert store.art_kind("holi") is None
+    assert store.art_kind("missing") is None
+
+    def art_on(item_id):
+        return {"op": "set_toggle", "scope": "art", "id": item_id, "on": True}
+
+    result = await store.async_apply([art_on("muharram"), art_on("diwali")], user_id="u1")
+    # Both are accepted...
+    assert result.rejected == []
+    # ...but art for the no-art item is never surfaced as on: not in the
+    # snapshot, not in the change log, not to the switch.
+    toggles = store.snapshot()["toggles"]["art"]
+    assert toggles["muharram"]["on"] is False
+    assert toggles["diwali"]["on"] is True
+    changes = store.changes_since(result.revision - 1, store.epoch)
+    shown = {c["id"]: c["on"] for c in changes if c["type"] == "toggle"}
+    assert shown == {"muharram": False, "diwali": True}
+    assert store.toggle_state("art", "muharram") is False
+    # An item with art that nobody set keeps its default.
+    assert store.toggle_state("art", "holi") is True
+    # The stored choice is kept: if the item later gets art, it is on again.
+    await store.async_publish_catalogue(
+        [_fest("muharram", "sparkle", kind="holiday"), _fest("diwali", "scene"), _fest("onam", "sparkle"), _fest("holi")]
+    )
+    assert store.snapshot()["toggles"]["art"]["muharram"]["on"] is True
+    assert store.toggle_state("art", "muharram") is True
+    # On Home toggles are unaffected by art kinds.
+    await store.async_publish_catalogue([_fest("muharram", "none", kind="holiday")])
+    await store.async_apply([{"op": "set_toggle", "scope": "holiday", "id": "muharram", "on": True}], user_id="u1")
+    assert store.snapshot()["toggles"]["holiday"]["muharram"]["on"] is True
+    assert store.toggle_state("art", "muharram", default=True) is False
