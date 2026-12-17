@@ -1,23 +1,25 @@
 # Changelog
 
-## Unreleased (device details)
+## 0.4.1
 
+Displays tab
+- Removed the kiosk `photo_interval` setting: the kiosk app no longer shows photos. Its `select` entity is removed from the entity registry on setup, so existing installs lose the stale entity, and the panel's **New photo every** control is gone. Stored values are dropped on load without error. Older kiosk builds that still send `photo_interval` in `home_kiosk/device_settings` are accepted and the key is ignored. TVs still refuse it.
+- Displays can be renamed from the panel: each display card has an **Edit** button (or click the name). Enter saves, Esc cancels, and errors show next to the field. The name is 1 to 40 characters. Renaming also renames the Home Assistant device.
+- Each display card shows the last 4 characters of its device ID next to the kind, app version and last seen, so two displays with the same name can be told apart.
+- The Displays tab no longer assumes a TV: connected displays are listed first, and pairing is an optional **Pair a TV** action that opens the pairing form below the list. A banner at the top says "A TV is waiting to be paired." with a **Pair now** button when one is waiting. The pairing name starts empty (placeholder "e.g. Living room") and the intro text is neutral.
+- Phone layout: night hours stack on narrow screens, **Remove** stays in the card header (icon only on very narrow screens), and TV background tiles fit the card. The tab bar scrolls sideways on phones, with a fade at the edge that has hidden tabs, and keeps the selected tab in view.
+
+Device details
 - Displays can report facts about themselves with the new `home_kiosk/device_details` command: `manufacturer`, `model`, `os` (1-40 characters each) and `os_api` (1-1000). Only the device's bound user or an admin may send it; others get `unauthorized`, and an unknown device gets `not_found`. Invalid values and unknown fields are dropped, not refused, and the answer is `{}`.
 - The `home_kiosk/register` result lists `features` (now `["device_details"]`), so an app sends details only to a server that understands them. Older servers send no `features`.
-- Device records in `snapshot` and `subscribe` gain `details` and `registered_at` (null for displays registered before this release). Both are additive, so `API_VERSION` stays `1`.
+- Device records in `snapshot` and `subscribe` gain `details` and `registered_at` (null for displays registered before this release).
 - The Home Assistant device uses the reported manufacturer and model, shows the OS as its hardware version and keeps the app version as its software version.
 - Each display card in the panel has a collapsed **Device details** section: manufacturer, model, OS, app version, the last 4 characters of the device ID, first registered and last seen, with "Not reported" for anything an app did not send.
 - Diagnostics list each display's kind, app version and details, never its id or name.
-- Loading the store now ignores device keys it does not know, so a later release's additions never stop it from loading. Note: 0.4.1 and earlier load devices strictly and cannot read the new `details` and `registered_at` keys, so going back to them after this release is not supported.
 
-## Unreleased (0.4.1)
-
-- Removed the kiosk `photo_interval` setting: the kiosk app no longer shows photos. Its `select` entity is removed from the entity registry on setup, so existing installs lose the stale entity. Stored values are dropped on load without error. Older kiosk builds that still send `photo_interval` in `home_kiosk/device_settings` are accepted and the key is ignored, so `API_VERSION` stays `1`. TVs still refuse it.
-- The panel's **New photo every** control is removed.
-- Displays can be renamed from the panel: each display card has an **Edit** button (or click the name). Enter saves, Esc cancels, and errors show next to the field. The name is 1 to 40 characters. Renaming also renames the Home Assistant device.
-- Each display card shows the last 4 characters of its device ID next to the kind, app version and last seen, so two displays with the same name can be told apart.
-- Loading the store ignores device keys it does not know, so a later release's additions never stop it from loading.
-- Displays tab no longer assumes a TV: connected displays are listed first, and pairing is an optional **Pair a TV** action that opens the pairing form below the list. A banner at the top says "A TV is waiting to be paired." with a **Pair now** button when one is waiting. The pairing name starts empty (placeholder "e.g. Living room") and the intro text is neutral. Phone layout fixes: night hours stack on narrow screens, **Remove** stays in the card header (icon only on very narrow screens), and TV background tiles fit the card. The tab bar scrolls sideways on phones with a fade at the edge that has hidden tabs.
+Compatibility
+- All changes are additive, so `API_VERSION` stays `1`.
+- Loading the store ignores device keys it does not know, so a later release's additions never stop it from loading. Downgrading below 0.4.1 is not supported: 0.4.0 cannot read the new `details` and `registered_at` keys.
 
 ## 0.4.0
 
