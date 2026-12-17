@@ -1,15 +1,16 @@
-"""home_kiosk.add/update/delete_family_date.
+"""home_kiosk.add/update/delete_family_date and home_kiosk.announce.
 
 Unlike the Calendar screen, the services check the caller, taken straight
 from the service call (never from an entity): an admin or a listed writer
 may call; a call with no user (an automation, set up by an admin) may too;
 anyone else is refused with a fixed message. Errors never repeat what was
-sent. Never log names or dates.
+sent. Never log names, dates or message text.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 import uuid
 
@@ -18,12 +19,16 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 
+from .announcements import AnnouncementError
 from .auth import is_writer
 from .const import (
     DATE_KINDS,
+    ANNOUNCE_TARGETS_ALL,
     DOMAIN,
     SERVICE_ADD_DATE,
+    SERVICE_ANNOUNCE,
     SERVICE_DELETE_DATE,
     SERVICE_UPDATE_DATE,
 )
@@ -58,6 +63,20 @@ _UPDATE_SCHEMA = vol.Schema(
     }
 )
 _DELETE_SCHEMA = vol.Schema({vol.Required("id"): object})
+_ANNOUNCE_SCHEMA = vol.Schema(
+    {
+        vol.Required("text"): object,
+        vol.Optional("targets"): object,
+        vol.Optional("speak", default=False): object,
+        vol.Optional("duration"): object,
+    }
+)
+
+_ANNOUNCE_REFUSED = "Only an administrator or a user allowed to edit Home Kiosk can send messages to displays."
+_ANNOUNCE_INVALID = "The message is not valid: use 1-200 characters, and a duration from 1 second to 30 days."
+_ANNOUNCE_UNKNOWN = "That display is not a Home Kiosk display."
+_ANNOUNCE_LIMIT = "There are already 20 active messages. Cancel one first."
+_DURATION_UNITS = {"days": 86400, "hours": 3600, "minutes": 60, "seconds": 1, "milliseconds": 0.001}
 
 
 def _loaded(hass: HomeAssistant) -> tuple[ConfigEntry, KioskStore]:
@@ -91,8 +110,73 @@ def _existing(store: KioskStore, date_id: Any):
     raise HomeAssistantError(_UNKNOWN)
 
 
+def _amount(value: Any) -> float:
+    """A finite, non-negative number, else the fixed invalid message."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+    ):
+        raise HomeAssistantError(_ANNOUNCE_INVALID)
+    return float(value)
+
+
+def _duration_seconds(value: Any) -> int | None:
+    """The duration selector's `{hours: 1, ...}` (or plain seconds) as whole seconds.
+
+    Missing, empty or zero means until cancelled. Negative, NaN, infinite or
+    a positive duration under a second is refused; the store refuses more
+    than 30 days.
+    """
+    if value is None or value == {}:
+        return None
+    if isinstance(value, dict):
+        if not set(value) <= set(_DURATION_UNITS):
+            raise HomeAssistantError(_ANNOUNCE_INVALID)
+        total = sum(_amount(amount) * _DURATION_UNITS[unit] for unit, amount in value.items())
+    else:
+        total = _amount(value)
+    if not math.isfinite(total):
+        raise HomeAssistantError(_ANNOUNCE_INVALID)
+    if total == 0:
+        return None
+    if total < 1:
+        raise HomeAssistantError(_ANNOUNCE_INVALID)
+    # Past the limit stays past it: the store refuses it with the fixed message.
+    return int(min(total, 10 * 365 * 86400))
+
+
+def _display_ids(hass: HomeAssistant, entry: ConfigEntry, value: Any) -> str | list[str]:
+    """Home Assistant device ids (from the device picker) as Home Kiosk display ids."""
+    if value is None or value == [] or value == ANNOUNCE_TARGETS_ALL:
+        return ANNOUNCE_TARGETS_ALL
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        raise HomeAssistantError(_ANNOUNCE_INVALID)
+    dev_reg = dr.async_get(hass)
+    ids: list[str] = []
+    for ha_id in value:
+        device = dev_reg.async_get(ha_id) if isinstance(ha_id, str) else None
+        found = (
+            [
+                ident[1]
+                for ident in device.identifiers
+                if ident[0] == DOMAIN and ident[1] != entry.entry_id
+            ]
+            if device is not None and entry.entry_id in device.config_entries
+            else []
+        )
+        if not found:
+            raise HomeAssistantError(_ANNOUNCE_UNKNOWN)
+        if found[0] not in ids:
+            ids.append(found[0])
+    return ids
+
+
 def async_register_services(hass: HomeAssistant) -> None:
-    """Register the three services once; they find the loaded entry per call."""
+    """Register the services once; they find the loaded entry per call."""
     if hass.services.has_service(DOMAIN, SERVICE_ADD_DATE):
         return
 
@@ -148,19 +232,50 @@ def async_register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, SERVICE_UPDATE_DATE, update, schema=_UPDATE_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_DELETE_DATE, delete, schema=_DELETE_SCHEMA)
 
+    async def announce(call: ServiceCall) -> ServiceResponse:
+        entry, store = _loaded(hass)
+        await _caller(hass, entry, call, refused=_ANNOUNCE_REFUSED)
+        targets = _display_ids(hass, entry, call.data.get("targets"))
+        try:
+            announcement_id = store.announcements.announce(
+                call.data["text"],
+                targets,
+                call.data["speak"],
+                _duration_seconds(call.data.get("duration")),
+                user_id=call.context.user_id,
+                known_devices=(d.device_id for d in store.devices),
+            )
+        except vol.Invalid:
+            raise HomeAssistantError(_ANNOUNCE_INVALID) from None
+        except AnnouncementError as err:
+            if err.code == "too_many_announcements":
+                raise HomeAssistantError(_ANNOUNCE_LIMIT) from None
+            raise HomeAssistantError(_ANNOUNCE_UNKNOWN) from None
+        return {"id": announcement_id}
 
-async def _caller(hass: HomeAssistant, entry: ConfigEntry, call: ServiceCall) -> str:
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_ANNOUNCE,
+        announce,
+        schema=_ANNOUNCE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+
+async def _caller(
+    hass: HomeAssistant, entry: ConfigEntry, call: ServiceCall, *, refused: str = _REFUSED
+) -> str:
     """Id used for rejection counts; refuses anyone who may not write."""
     user_id = call.context.user_id
     if user_id is None:
         return "automation"
     user = await hass.auth.async_get_user(user_id)
     if not is_writer(entry, user):
-        raise HomeAssistantError(_REFUSED)
+        raise HomeAssistantError(refused)
     return user_id
 
 
 def async_unregister_services(hass: HomeAssistant) -> None:
     """Remove the services when the last entry unloads."""
-    for name in (SERVICE_ADD_DATE, SERVICE_UPDATE_DATE, SERVICE_DELETE_DATE):
+    for name in (SERVICE_ADD_DATE, SERVICE_UPDATE_DATE, SERVICE_DELETE_DATE, SERVICE_ANNOUNCE):
         hass.services.async_remove(DOMAIN, name)

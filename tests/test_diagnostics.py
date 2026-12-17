@@ -38,8 +38,13 @@ async def test_diagnostics_has_counts_no_names(hass):
         kiosk_id, {"manufacturer": "Acme", "model": "Tab 10", "os": "Android 16", "os_api": 36}
     )
 
+    store.announcements.announce(
+        "Dinner at Asha's", "all", False, None, user_id="u-1", known_devices=[]
+    )
     out = await async_get_config_entry_diagnostics(hass, entry)
     text = json.dumps(out, default=str)
+    assert out["counts"]["announcements"] == 1
+    assert "Dinner" not in text
     assert "Asha" not in text
     assert "1990" not in text
     assert "04-12" not in text

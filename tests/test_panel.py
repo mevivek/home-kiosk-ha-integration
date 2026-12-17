@@ -222,3 +222,17 @@ def test_panel_festival_art_states():
     assert "Simple sparkle" in source
     assert "artCellState" in source
     assert "aria-describedby" in source
+
+
+def test_panel_sends_announcements():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    for needle in (
+        "home_kiosk/announce",
+        "home_kiosk/announcement_cancel",
+        "home_kiosk/announcements",
+        "Also speak it",
+        "Showing now",
+        "Choose at least one display.",
+        "clearInterval",
+    ):
+        assert needle in source, needle

@@ -6,6 +6,7 @@ const panelPath = process.argv[2];
 const {
   nextOccurrence, daysUntil, countdownText, milestoneText, upcomingDates, relativeTime,
   displayNameError, shortDeviceId, deviceDetailRows, artCellState,
+  secondsUntilMidnight, announcementDuration, timeLeft,
 } = await import(pathToFileURL(panelPath).href);
 
 const ymd = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()];
@@ -113,3 +114,24 @@ assert.deepEqual(artCellState({}, true), { mode: "switch", sparkle: false });
 assert.deepEqual(artCellState({ art: "weird" }, true), { mode: "switch", sparkle: false });
 assert.deepEqual(artCellState(null, true), { mode: "switch", sparkle: false });
 assert.deepEqual(artCellState(undefined, true), { mode: "switch", sparkle: false });
+
+// Messages: seconds to local midnight (never under a minute), duration choices, time left.
+assert.equal(secondsUntilMidnight(new Date(2026, 11, 17, 23, 0, 0)), 3600);
+assert.equal(secondsUntilMidnight(new Date(2026, 11, 17, 23, 59, 30)), 60);
+assert.equal(secondsUntilMidnight(new Date(2026, 11, 17, 0, 0, 0)), 86400);
+assert.equal(secondsUntilMidnight(new Date(2026, 11, 31, 12, 0, 0)), 43200);
+const annNow = new Date(2026, 11, 17, 23, 0, 0);
+assert.equal(announcementDuration("5m", annNow), 300);
+assert.equal(announcementDuration("1h", annNow), 3600);
+assert.equal(announcementDuration("midnight", annNow), 3600);
+assert.equal(announcementDuration("none", annNow), null);
+
+const at = (secs) => new Date(annNow.getTime() + secs * 1000).toISOString();
+assert.equal(timeLeft(null, annNow), "");
+assert.equal(timeLeft("garbage", annNow), "");
+assert.equal(timeLeft(at(30), annNow), "under a minute");
+assert.equal(timeLeft(at(-10), annNow), "under a minute");
+assert.equal(timeLeft(at(300), annNow), "5 min");
+assert.equal(timeLeft(at(7200), annNow), "2 h");
+assert.equal(timeLeft(at(3 * 86400), annNow), "3 days");
+assert.equal(timeLeft(at(86400), annNow), "1 day");

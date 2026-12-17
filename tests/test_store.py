@@ -942,3 +942,135 @@ async def test_art_never_shown_on_for_items_with_no_art(hass):
     await store.async_apply([{"op": "set_toggle", "scope": "holiday", "id": "muharram", "on": True}], user_id="u1")
     assert store.snapshot()["toggles"]["holiday"]["muharram"]["on"] is True
     assert store.toggle_state("art", "muharram", default=True) is False
+
+
+async def test_announcements_saved_and_loaded(hass, hass_storage, freezer):
+    freezer.move_to("2026-12-17 10:00:00+00:00")
+    kiosk_id = new_id()
+    keep, expired = new_id(), new_id()
+    hass_storage[const.STORAGE_KEY] = {
+        "version": const.STORAGE_VERSION,
+        "key": const.STORAGE_KEY,
+        "data": {
+            "revision": 1,
+            "devices": [
+                {
+                    "device_id": kiosk_id,
+                    "kind": "kiosk",
+                    "name": "Kiosk",
+                    "settings": {},
+                    "last_seen": None,
+                    "app_version": None,
+                    "owner_user_id": "u1",
+                }
+            ],
+            "announcements": [
+                {
+                    "id": keep,
+                    "text": "Keep me",
+                    "targets": "all",
+                    "speak": True,
+                    "created_at": "2026-12-17T09:00:00+00:00",
+                    "expires_at": None,
+                    "created_by": "u1",
+                    "dismissed_by": [kiosk_id],
+                },
+                {
+                    "id": expired,
+                    "text": "Old",
+                    "targets": "all",
+                    "speak": False,
+                    "created_at": "2026-12-17T08:00:00+00:00",
+                    "expires_at": "2026-12-17T09:00:00+00:00",
+                    "created_by": None,
+                    "dismissed_by": [],
+                },
+                {"id": "broken"},
+                "not even a dict",
+            ],
+        },
+    }
+    store = await _store(hass)
+    overview = store.announcements.overview()
+    assert [a["id"] for a in overview] == [keep]
+    assert overview[0]["dismissed_by"] == [kiosk_id]
+    saved = store._data_to_save()["announcements"]
+    assert [a["id"] for a in saved] == [keep]
+    # Who sent it is saved, but never shown.
+    assert saved[0]["created_by"] == "u1"
+    assert "created_by" not in overview[0]
+
+
+
+async def test_damaged_saved_announcements_never_stop_loading(hass, hass_storage, freezer):
+    freezer.move_to("2026-12-17 10:00:00+00:00")
+    kiosk_id, gone_id = new_id(), new_id()
+
+    def ann(**over):
+        item = {
+            "id": new_id(),
+            "text": "Hi",
+            "targets": "all",
+            "speak": False,
+            "created_at": "2026-12-17T09:00:00+00:00",
+            "expires_at": None,
+            "created_by": None,
+            "dismissed_by": [],
+        }
+        item.update(over)
+        return item
+
+    good = ann()
+    to_known = ann(targets=[kiosk_id, gone_id], dismissed_by=[gone_id, kiosk_id])
+    only_gone = ann(targets=[gone_id])
+    many = [ann(created_at=f"2026-12-17T09:{m:02d}:30+00:00") for m in range(25)]
+    hass_storage[const.STORAGE_KEY] = {
+        "version": const.STORAGE_VERSION,
+        "key": const.STORAGE_KEY,
+        "data": {
+            "revision": 1,
+            "devices": [
+                {
+                    "device_id": kiosk_id,
+                    "kind": "kiosk",
+                    "name": "Kiosk",
+                    "settings": {},
+                    "last_seen": None,
+                    "app_version": None,
+                    "owner_user_id": "u1",
+                }
+            ],
+            "announcements": [
+                good,
+                to_known,
+                only_gone,
+                ann(dismissed_by=None),
+                ann(dismissed_by=5),
+                ann(expires_at="2026-02-30T00:00:00+00:00"),
+                ann(expires_at="2026-12-20T10:00:00"),
+                ann(expires_at="2026-12-20T10:00:00+99:00"),
+                ann(created_at=None),
+                ann(created_at="yesterday"),
+                ann(text=None),
+                ann(targets=[]),
+                {"id": new_id()},
+                None,
+                *many,
+            ],
+        },
+    }
+    store = await _store(hass)
+    overview = store.announcements.overview()
+    ids = [a["id"] for a in overview]
+    # At most 20 kept, the newest; damaged entries dropped without an error.
+    assert len(ids) == 20
+    assert ids == [a["id"] for a in many[-20:]]
+    assert only_gone["id"] not in ids
+
+    # Below the cap, unknown displays are dropped from targets and dismissals.
+    hass_storage[const.STORAGE_KEY]["data"]["announcements"] = [good, to_known, only_gone]
+    store = await _store(hass)
+    overview = {a["id"]: a for a in store.announcements.overview()}
+    assert set(overview) == {good["id"], to_known["id"]}
+    assert overview[to_known["id"]]["targets"] == [kiosk_id]
+    assert overview[to_known["id"]]["dismissed_by"] == [kiosk_id]

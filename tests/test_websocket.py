@@ -11,7 +11,12 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-from pytest_homeassistant_custom_component.common import CLIENT_ID, MockConfigEntry, MockUser
+from pytest_homeassistant_custom_component.common import (
+    CLIENT_ID,
+    MockConfigEntry,
+    MockUser,
+    async_fire_time_changed,
+)
 
 from homeassistant.helpers import device_registry as dr
 
@@ -104,7 +109,7 @@ async def test_register_and_snapshot_roundtrip(hass, env):
         "device_id": device_id,
         "name": "Kiosk",
         "settings": dict(const.KIOSK_DEFAULTS),
-        "features": ["device_details", "art_kinds"],
+        "features": ["device_details", "art_kinds", "announcements"],
     }
 
     live, gone = new_id(), new_id()
@@ -899,3 +904,232 @@ async def test_publish_catalogue_with_art_kinds(hass, env):
     # Known kinds pass through; an unknown one is dropped (item kept); none given stays absent.
     assert arts == {"muharram": "none", "diwali": "scene", "onam": None, "holi": None}
     assert "art" not in next(i for i in snap["catalogue"] if i["id"] == "holi")
+
+
+ANNOUNCE_TEXT = "Dinner is ready"
+
+
+def _announce(text=ANNOUNCE_TEXT, targets="all", speak=False, duration_s=None):
+    return {
+        "type": "home_kiosk/announce",
+        "api_version": API,
+        "text": text,
+        "targets": targets,
+        "speak": speak,
+        "duration_s": duration_s,
+    }
+
+
+async def test_announce_permissions_validation_and_limit(hass, env, caplog):
+    caplog.set_level(logging.DEBUG)
+    kiosk = new_id()
+    _ok(await _register(env.reader, kiosk))
+    revision = env.store.revision
+
+    # Writers and admins only.
+    assert _err(await _call(env.reader, _announce())) == "unauthorized"
+    result = _ok(await _call(env.writer, _announce(speak=True, duration_s=300)))
+    assert set(result) == {"id"}
+    _ok(await _call(env.admin, _announce(targets=[kiosk])))
+    # Announcements never touch the shared revision.
+    assert env.store.revision == revision
+
+    # Bad input is invalid_format; an unknown display is not_found.
+    for bad in (
+        _announce(text=""),
+        _announce(text="x" * 201),
+        _announce(targets=[]),
+        _announce(targets="some"),
+        _announce(speak="yes"),
+        _announce(duration_s=0),
+        _announce(duration_s=31 * 86400),
+        {**_announce(), "colour": "red"},
+    ):
+        assert _err(await _call(env.writer, bad)) == "invalid_format"
+    assert _err(await _call(env.writer, _announce(targets=[new_id()]))) == "not_found"
+
+    # At most 20 active.
+    for _ in range(18):
+        _ok(await _call(env.writer, _announce()))
+    assert _err(await _call(env.writer, _announce())) == "limit_exceeded"
+
+    # The text is never logged.
+    assert ANNOUNCE_TEXT not in caplog.text
+
+
+async def test_announcements_reach_only_their_displays(hass, env):
+    mine, other_kiosk = new_id(), new_id()
+    _ok(await _register(env.reader, mine))
+    _ok(await _register(env.other, other_kiosk))
+    to_all = _ok(await _call(env.writer, _announce(text="For everyone")))["id"]
+    to_other = _ok(await _call(env.writer, _announce(text="Only there", targets=[other_kiosk])))["id"]
+    spoken = _ok(await _call(env.writer, _announce(text="Say it", targets=[mine], speak=True, duration_s=60)))["id"]
+
+    snap = _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API, "device_id": mine}))
+    assert [a["id"] for a in snap["announcements"]] == [to_all, spoken]
+    first = snap["announcements"][0]
+    assert set(first) == {"id", "text", "speak", "created_at", "expires_at"}
+    assert first["text"] == "For everyone" and first["speak"] is False and first["expires_at"] is None
+    assert snap["announcements"][1]["speak"] is True and snap["announcements"][1]["expires_at"] is not None
+
+    # Without device_id there is no announcements key (older apps see nothing new).
+    plain = _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API}))
+    assert "announcements" not in plain
+    # Someone else's display, an unknown one, a bad id.
+    snap_call = {"type": "home_kiosk/snapshot", "api_version": API}
+    assert _err(await _call(env.reader, {**snap_call, "device_id": other_kiosk})) == "unauthorized"
+    assert _err(await _call(env.reader, {**snap_call, "device_id": new_id()})) == "not_found"
+    assert _err(await _call(env.reader, {**snap_call, "device_id": "nope"})) == "invalid_format"
+    # An admin may look at any display.
+    admin_view = _ok(await _call(env.admin, {**snap_call, "device_id": other_kiosk}))
+    assert [a["id"] for a in admin_view["announcements"]] == [to_all, to_other]
+
+    # The panel's list: targets and dismissals, never who sent it.
+    overview = _ok(await _call(env.writer, {"type": "home_kiosk/announcements", "api_version": API}))
+    assert [a["id"] for a in overview["announcements"]] == [to_all, to_other, spoken]
+    assert overview["announcements"][1]["targets"] == [other_kiosk]
+    assert all("created_by" not in a for a in overview["announcements"])
+    assert _err(await _call(env.reader, {"type": "home_kiosk/announcements", "api_version": API})) == "unauthorized"
+
+
+async def test_dismiss_and_cancel(hass, env):
+    mine, other_kiosk = new_id(), new_id()
+    _ok(await _register(env.reader, mine))
+    _ok(await _register(env.other, other_kiosk))
+    ann = _ok(await _call(env.writer, _announce()))["id"]
+    only_other = _ok(await _call(env.writer, _announce(targets=[other_kiosk])))["id"]
+
+    def dismiss(device_id, ann_id):
+        return {
+            "type": "home_kiosk/announcement_dismiss",
+            "api_version": API,
+            "device_id": device_id,
+            "announcement_id": ann_id,
+        }
+
+    # Only the display's own user (or an admin) may dismiss for it.
+    assert _err(await _call(env.writer, dismiss(mine, ann))) == "unauthorized"
+    assert _ok(await _call(env.reader, dismiss(mine, ann))) == {}
+    # Twice is fine.
+    _ok(await _call(env.reader, dismiss(mine, ann)))
+    # Not aimed at this display, or unknown: not_found.
+    assert _err(await _call(env.reader, dismiss(mine, only_other))) == "not_found"
+    assert _err(await _call(env.reader, dismiss(mine, new_id()))) == "not_found"
+
+    snap_call = {"type": "home_kiosk/snapshot", "api_version": API}
+    mine_view = _ok(await _call(env.reader, {**snap_call, "device_id": mine}))
+    assert mine_view["announcements"] == []
+    # Dismissed on one display only.
+    other_view = _ok(await _call(env.other, {**snap_call, "device_id": other_kiosk}))
+    assert [a["id"] for a in other_view["announcements"]] == [ann, only_other]
+    overview = _ok(await _call(env.writer, {"type": "home_kiosk/announcements", "api_version": API}))
+    assert overview["announcements"][0]["dismissed_by"] == [mine]
+
+    cancel = {"type": "home_kiosk/announcement_cancel", "api_version": API, "announcement_id": ann}
+    assert _err(await _call(env.reader, cancel)) == "unauthorized"
+    assert _ok(await _call(env.writer, cancel)) == {}
+    assert _err(await _call(env.writer, cancel)) == "not_found"
+    other_view = _ok(await _call(env.other, {**snap_call, "device_id": other_kiosk}))
+    assert [a["id"] for a in other_view["announcements"]] == [only_other]
+
+
+async def test_subscribe_with_device_id_pushes_announcement_lists(hass, env):
+    mine = new_id()
+    _ok(await _register(env.reader, mine))
+    revision = env.store.revision
+    sub = {
+        "type": "home_kiosk/subscribe",
+        "api_version": API,
+        "after_revision": revision,
+        "epoch": env.store.epoch,
+        "device_id": mine,
+    }
+    await env.reader.send_json_auto_id(sub)
+    resp = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert resp["success"] is True
+    replay = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert replay["event"] == {"revision": revision, "changes": []}
+    # Then the display's current list, with no revision.
+    first = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert first["event"] == {"announcements": []}
+
+    ann = _ok(await _call(env.writer, _announce(text="Leaving in 5")))["id"]
+    pushed = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert [a["id"] for a in pushed["event"]["announcements"]] == [ann]
+    assert "revision" not in pushed["event"]
+
+    # Dismissing on this display pushes the shorter list.
+    await env.admin.send_json_auto_id(
+        {"type": "home_kiosk/announcement_dismiss", "api_version": API, "device_id": mine, "announcement_id": ann}
+    )
+    pushed = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert pushed["event"] == {"announcements": []}
+    assert (await env.admin.receive_json(timeout=RECV_TIMEOUT))["success"] is True
+
+    # Someone else's display cannot be subscribed to.
+    other_kiosk = new_id()
+    _ok(await _register(env.other, other_kiosk))
+    # (A fresh connection: the first one is still subscribed and gets that revision.)
+    fresh = await env.client_for(env.reader_user)
+    assert _err(await _call(fresh, {**sub, "device_id": other_kiosk})) == "unauthorized"
+
+
+async def test_announcement_expiry_and_removed_display(hass, env, freezer):
+    freezer.move_to("2026-12-17 10:00:00+00:00")
+    mine, gone = new_id(), new_id()
+    _ok(await _register(env.reader, mine))
+    _ok(await _register(env.admin, gone))
+    short = _ok(await _call(env.writer, _announce(duration_s=300)))["id"]
+    lasting = _ok(await _call(env.writer, _announce(targets=[mine, gone])))["id"]
+    only_gone = _ok(await _call(env.writer, _announce(targets=[gone])))["id"]
+
+    seen: list[list[str]] = []
+    env.store.announcements.add_listener(
+        lambda: seen.append([a["id"] for a in env.store.announcements.overview()])
+    )
+
+    freezer.move_to("2026-12-17 10:05:01+00:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert short not in [a["id"] for a in env.store.announcements.overview()]
+    assert seen and short not in seen[-1]
+
+    # Removing a display drops it from targets; one left with no target ends.
+    await env.store.async_remove_device(gone)
+    overview = env.store.announcements.overview()
+    assert [a["id"] for a in overview] == [lasting]
+    assert overview[0]["targets"] == [mine]
+    assert only_gone not in seen[-1]
+
+
+async def test_subscription_stops_announcements_for_a_removed_display(hass, env):
+    mine = new_id()
+    _ok(await _register(env.reader, mine))
+    _ok(await _call(env.writer, _announce(text="Hello")))
+    sub = {
+        "type": "home_kiosk/subscribe",
+        "api_version": API,
+        "after_revision": env.store.revision,
+        "epoch": env.store.epoch,
+        "device_id": mine,
+    }
+    await env.reader.send_json_auto_id(sub)
+    assert (await env.reader.receive_json(timeout=RECV_TIMEOUT))["success"] is True
+    await env.reader.receive_json(timeout=RECV_TIMEOUT)  # replay
+    first = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert len(first["event"]["announcements"]) == 1
+
+    await env.store.async_remove_device(mine)
+    await hass.async_block_till_done()
+    removal = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert "changes" in removal["event"]
+    emptied = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert emptied["event"] == {"announcements": []}
+
+    # Later announcements no longer reach it; the next message is the next revision.
+    _ok(await _call(env.writer, _announce(text="After removal")))
+    await env.store.async_apply(
+        [{"op": "set_diet", "value": "vegan"}], env.writer_user.id
+    )
+    nxt = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert "changes" in nxt["event"]

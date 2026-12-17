@@ -18,6 +18,9 @@ import uuid
 import voluptuous as vol
 
 from .const import (
+    ANNOUNCE_DURATION_MAX_S,
+    ANNOUNCE_TARGETS_ALL,
+    ANNOUNCE_TEXT_MAX,
     APP_VERSION_MAX,
     ART_KINDS,
     BACKGROUND_STYLES,
@@ -35,6 +38,7 @@ from .const import (
     DEVICE_NAME_MAX,
     KIOSK_DEFAULTS,
     LABEL_MAX,
+    MAX_DEVICES,
     LEGACY_KIOSK_SETTINGS,
     MIC_CORNERS,
     NAME_MAX,
@@ -307,6 +311,47 @@ def clean_device_details(data: Mapping[str, Any]) -> dict[str, Any]:
     ):
         clean["os_api"] = os_api
     return clean
+
+
+_LINE_BREAKS = frozenset("\n\r\t\u2028\u2029\x0b\x0c")
+
+
+def clean_announcement_text(value: Any) -> str:
+    """Announcement text: plain text, 1-200 characters once cleaned.
+
+    Line breaks and tabs become spaces; other control, format and separator
+    characters are removed (ZWNJ and ZWJ stay, as for names). Raises
+    vol.Invalid("invalid_text") when nothing printable is left or it is too long.
+    """
+    if not isinstance(value, str) or len(value) > ANNOUNCE_TEXT_MAX * 4:
+        raise vol.Invalid("invalid_text")
+    text = "".join(
+        " " if ch in _LINE_BREAKS else ch for ch in value if ch in _LINE_BREAKS or not _bad_char(ch)
+    ).strip()
+    if not 1 <= len(text) <= ANNOUNCE_TEXT_MAX:
+        raise vol.Invalid("invalid_text")
+    return text
+
+
+def validate_announce_targets(value: Any) -> str | list[str]:
+    """`"all"`, or a list of 1 to 20 distinct device ids (uuid4)."""
+    if value == ANNOUNCE_TARGETS_ALL:
+        return ANNOUNCE_TARGETS_ALL
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_DEVICES:
+        raise vol.Invalid("invalid_targets")
+    ids = [validate_uuid4(item, "invalid_targets") for item in value]
+    if len(set(ids)) != len(ids):
+        raise vol.Invalid("invalid_targets")
+    return ids
+
+
+def validate_announce_duration(value: Any) -> int | None:
+    """Seconds an announcement lasts (1 s to 30 days), or None until cancelled."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= ANNOUNCE_DURATION_MAX_S:
+        raise vol.Invalid("invalid_duration")
+    return value
 
 
 def validate_device_kind(value: Any) -> str:
