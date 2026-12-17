@@ -168,15 +168,13 @@ async def test_registered_kiosk_gets_device_and_entities(hass, setup, freezer):
     assert device.model == "Kiosk"
     assert device.sw_version == "1.4.0"
 
-    interval_eid = ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, f"home_kiosk_{kiosk_id}_photo_interval")
     corner_eid = ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, f"home_kiosk_{kiosk_id}_mic_corner")
     start_eid = ent_reg.async_get_entity_id(Platform.TIME, DOMAIN, f"home_kiosk_{kiosk_id}_night_start")
     end_eid = ent_reg.async_get_entity_id(Platform.TIME, DOMAIN, f"home_kiosk_{kiosk_id}_night_end")
     voice_eid = ent_reg.async_get_entity_id(Platform.SWITCH, DOMAIN, f"home_kiosk_{kiosk_id}_voice_enabled")
     seen_eid = ent_reg.async_get_entity_id(Platform.SENSOR, DOMAIN, f"home_kiosk_{kiosk_id}_last_seen")
-    assert all((interval_eid, corner_eid, start_eid, end_eid, voice_eid, seen_eid))
+    assert all((corner_eid, start_eid, end_eid, voice_eid, seen_eid))
 
-    assert hass.states.get(interval_eid).state == "daily"
     assert hass.states.get(corner_eid).state == "right"
     assert hass.states.get(start_eid).state == "23:00:00"
     assert hass.states.get(end_eid).state == "06:00:00"
@@ -184,14 +182,12 @@ async def test_registered_kiosk_gets_device_and_entities(hass, setup, freezer):
     assert hass.states.get(seen_eid).state == "2026-12-16T10:00:00+00:00"
 
     # Mutate each setting through HA services and verify store updates.
-    await hass.services.async_call("select", "select_option", {"entity_id": interval_eid, "option": "m10"}, blocking=True)
     await hass.services.async_call("select", "select_option", {"entity_id": corner_eid, "option": "left"}, blocking=True)
     await hass.services.async_call("time", "set_value", {"entity_id": start_eid, "time": time(22, 15)}, blocking=True)
     await hass.services.async_call("time", "set_value", {"entity_id": end_eid, "time": time(6, 30)}, blocking=True)
     await hass.services.async_call("switch", "turn_on", {"entity_id": voice_eid}, blocking=True)
 
     saved = store.get_device(kiosk_id).settings
-    assert saved["photo_interval"] == "M10"
     assert saved["mic_corner"] == "LEFT"
     assert saved["night_start"] == "22:15"
     assert saved["night_end"] == "06:30"
@@ -300,6 +296,28 @@ async def test_remove_config_entry_device_removes_store_device(hass, setup):
     # Registered kiosk device is allowed and removes it from store.
     assert await async_remove_config_entry_device(hass, entry, kiosk_dev) is True
     assert store.get_device(kiosk_id) is None
+
+
+async def test_stale_photo_interval_entity_removed_on_setup(hass):
+    kiosk_id = new_id()
+    entry = MockConfigEntry(domain=DOMAIN, options={"writer_user_ids": []})
+    entry.add_to_hass(hass)
+    ent_reg = er.async_get(hass)
+    stale_uid = f"home_kiosk_{kiosk_id}_photo_interval"
+    ent_reg.async_get_or_create("select", DOMAIN, stale_uid, config_entry=entry)
+    assert ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, stale_uid) is not None
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    store: KioskStore = hass.data[DOMAIN][entry.entry_id]
+    await store.async_register(kiosk_id, "kiosk", "1.0", user_id="u1")
+    await hass.async_block_till_done()
+
+    assert ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, stale_uid) is None
+    assert (
+        ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, f"home_kiosk_{kiosk_id}_mic_corner")
+        is not None
+    )
 
 
 async def test_rename_updates_device_registry_name(hass, setup):

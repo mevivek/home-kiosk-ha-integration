@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 import copy
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 import logging
 import secrets
@@ -72,6 +72,8 @@ from .models import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_DEVICE_FIELDS = frozenset(f.name for f in fields(Device))
 
 
 class KioskStoreError(HomeAssistantError):
@@ -148,7 +150,9 @@ class KioskStore:
             )
             self._devices = {}
             for item in saved.get("devices", []):
-                device = Device(**item)
+                # Keys a newer release saved are ignored, so going back a
+                # version never stops the store from loading.
+                device = Device(**{k: v for k, v in item.items() if k in _DEVICE_FIELDS})
                 self._devices[device.device_id] = replace(
                     device, settings=normalize_settings(device.kind, device.settings)
                 )

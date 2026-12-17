@@ -57,7 +57,6 @@ def test_date_validation_limits():
 
 def test_settings_defaults_and_rejects():
     assert models.default_settings("kiosk") == {
-        "photo_interval": "DAILY",
         "night_start": "23:00",
         "night_end": "06:00",
         "mic_corner": "RIGHT",
@@ -69,14 +68,13 @@ def test_settings_defaults_and_rejects():
         "weather_entity": "weather.home",
         "clock_style": "GLASS",
     }
-    assert const.PHOTO_INTERVALS == ("M5", "M10", "M30", "H1", "H3", "DAILY")
 
     for bad in (
         {"night_start": "24:00"},
         {"night_end": "6:00"},
         {"night_start": "23:60"},
         {"night_start": "２３:00"},  # full-width digits are not [0-9]
-        {"photo_interval": "M7"},
+        {"mic_corner": "UP"},
         {"mic_corner": "TOP"},
         {"voice_enabled": "yes"},
         {"voice_enabled": 1},
@@ -131,6 +129,14 @@ def test_clock_style_validation_and_default(kind):
     # and a stored choice is kept.
     assert models.normalize_settings(kind, {})["clock_style"] == "GLASS"
     assert models.normalize_settings(kind, {"clock_style": "LUMINOUS"})["clock_style"] == "LUMINOUS"
+
+
+def test_kiosk_ignores_legacy_photo_interval():
+    assert models.validate_settings(
+        "kiosk", {"photo_interval": "H1", "mic_corner": "LEFT"}
+    ) == {"mic_corner": "LEFT"}
+    assert models.validate_settings("kiosk", {"photo_interval": "X"}) == {}
+    assert "photo_interval" not in models.default_settings("kiosk")
 
 
 def test_tv_rejects_photo_interval():

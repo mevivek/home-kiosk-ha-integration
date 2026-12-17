@@ -751,7 +751,7 @@ async def test_unbound_saved_device_is_claimed_once(hass, hass_storage):
         await store.async_register(kiosk_id, "kiosk", "1.0", user_id=WRITER)
 
 
-async def test_load_normalizes_stored_tv_photo_interval(hass, hass_storage):
+async def test_load_drops_stored_photo_interval(hass, hass_storage):
     tv_id, kiosk_id = new_id(), new_id()
 
     def stored(device_id, kind, settings):
@@ -782,8 +782,30 @@ async def test_load_normalizes_stored_tv_photo_interval(hass, hass_storage):
         "weather_entity": "weather.home",
         "clock_style": "GLASS",
     }
-    # The kiosk keeps its photo interval and gains the other defaults.
-    assert dict(store.get_device(kiosk_id).settings) == {
-        **const.KIOSK_DEFAULTS,
-        "photo_interval": "M5",
+    # The kiosk drops its stored photo interval too and keeps the defaults.
+    assert dict(store.get_device(kiosk_id).settings) == dict(const.KIOSK_DEFAULTS)
+
+
+async def test_load_ignores_device_keys_from_a_newer_release(hass, hass_storage):
+    kiosk_id = new_id()
+    hass_storage[const.STORAGE_KEY] = {
+        "version": const.STORAGE_VERSION,
+        "key": const.STORAGE_KEY,
+        "data": {
+            "revision": 2,
+            "devices": [
+                {
+                    "device_id": kiosk_id,
+                    "kind": "kiosk",
+                    "name": "Kiosk",
+                    "settings": {},
+                    "last_seen": None,
+                    "app_version": "1.0",
+                    "owner_user_id": "u1",
+                    "something_newer": {"x": 1},
+                }
+            ],
+        },
     }
+    store = await _store(hass)
+    assert store.get_device(kiosk_id).name == "Kiosk"

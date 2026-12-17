@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (0.4.1)
+
+- Removed the kiosk `photo_interval` setting: the kiosk app no longer shows photos. Its `select` entity is removed from the entity registry on setup, so existing installs lose the stale entity. Stored values are dropped on load without error. Older kiosk builds that still send `photo_interval` in `home_kiosk/device_settings` are accepted and the key is ignored, so `API_VERSION` stays `1`. TVs still refuse it.
+- The panel's **New photo every** control is removed.
+- Displays can be renamed from the panel: each display card has an **Edit** button (or click the name). Enter saves, Esc cancels, and errors show next to the field. The name is 1 to 40 characters. Renaming also renames the Home Assistant device.
+- Each display card shows the last 4 characters of its device ID next to the kind, app version and last seen, so two displays with the same name can be told apart.
+- Loading the store ignores device keys it does not know, so a later release's additions never stop it from loading.
+- Displays tab no longer assumes a TV: connected displays are listed first, and pairing is an optional **Pair a TV** action that opens the pairing form below the list. A banner at the top says "A TV is waiting to be paired." with a **Pair now** button when one is waiting. The pairing name starts empty (placeholder "e.g. Living room") and the intro text is neutral. Phone layout fixes: night hours stack on narrow screens, **Remove** stays in the card header (icon only on very narrow screens), and TV background tiles fit the card. The tab bar scrolls sideways on phones with a fade at the edge that has hidden tabs.
+
 ## 0.4.0
 
 - Redesigned admin sidebar panel: a **Coming up** strip of the next family dates, tabs for Family dates, Displays, Festivals and Household, inline add and edit, switches and choices instead of raw checkboxes, TV background previews, weather entity suggestions, and clear loading, empty, error and success states. Uses Home Assistant theme colours (light and dark) with the kiosk's marigold accent, and system fonts only.

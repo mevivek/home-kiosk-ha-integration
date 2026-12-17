@@ -97,7 +97,9 @@ def test_panel_has_pair_section():
     ):
         assert command in source
     assert 'inputmode' in source and "[0-9]{6}" in source
-    assert "Living room TV" in source
+    assert "e.g. Living room" in source
+    assert "Pair a TV" in source
+    assert "Living room TV" not in source
     assert "That code is not waiting. Check the TV." in source
     assert "This TV user already has 3 displays." in source
     assert "The Home Kiosk TV user is turned off in Home Assistant." in source
@@ -130,7 +132,6 @@ def test_panel_keeps_every_websocket_message():
     for op in ("upsert_date", "delete_date", "set_toggle", "set_diet"):
         assert f'op: "{op}"' in source, op
     for setting in (
-        "photo_interval",
         "night_start",
         "night_end",
         "mic_corner",
@@ -165,3 +166,40 @@ def test_panel_reload_notice_stays_until_dismissed():
     source = PANEL_JS.read_text(encoding="utf-8")
     # The reload notice asks the user to act, so it is sticky, not a fading toast.
     assert '"Home Kiosk reloaded; click Refresh.", false, true' in source
+
+
+def test_panel_has_no_photo_interval():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "photo_interval" not in source
+    assert "PHOTO_INTERVALS" not in source
+
+
+def test_panel_rename_is_explicit():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    for needle in (
+        "home_kiosk/rename_device",
+        "Display renamed.",
+        "Enter a name.",
+        "Use 40 characters or fewer.",
+        "_renameId",
+        "Escape",
+    ):
+        assert needle in source, needle
+
+
+def test_panel_displays_first_and_optional_pairing():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "A TV is waiting to be paired." in source
+    assert "Family dates, festivals and display settings for your Home Kiosk displays." in source
+    assert "A kiosk shows up here once it connects to Home Assistant." in source
+    assert "Enter a name." in source
+    body = source.split("_renderDisplays() {", 1)[1].split("\n  _render", 1)[0]
+    assert body.index("this._renderDevice(") < body.index("this._getPairCard()")
+
+
+def test_panel_phone_layout_and_scrollable_tabs():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "@media (max-width: 420px)" in source
+    assert "scrollIntoView" in source
+    assert "fade-end" in source and "fade-start" in source
+    assert 'typeof ResizeObserver !== "undefined"' in source

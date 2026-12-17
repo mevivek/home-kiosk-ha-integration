@@ -30,15 +30,14 @@ from .const import (
     DEVICE_NAME_MAX,
     KIOSK_DEFAULTS,
     LABEL_MAX,
+    LEGACY_KIOSK_SETTINGS,
     MIC_CORNERS,
     NAME_MAX,
-    PHOTO_INTERVALS,
     SETTING_BACKGROUND_STYLE,
     SETTING_CLOCK_STYLE,
     SETTING_MIC_CORNER,
     SETTING_NIGHT_END,
     SETTING_NIGHT_START,
-    SETTING_PHOTO_INTERVAL,
     SETTING_VOICE_ENABLED,
     SETTING_WEATHER_ENTITY,
     TIME_PATTERN,
@@ -295,9 +294,6 @@ def _weather_entity(value: Any) -> str:
 _SETTINGS_SCHEMAS = {
     DEVICE_KIND_KIOSK: vol.Schema(
         {
-            vol.Optional(SETTING_PHOTO_INTERVAL): _one_of(
-                PHOTO_INTERVALS, "invalid_photo_interval"
-            ),
             vol.Optional(SETTING_NIGHT_START): _hhmm,
             vol.Optional(SETTING_NIGHT_END): _hhmm,
             vol.Optional(SETTING_MIC_CORNER): _one_of(MIC_CORNERS, "invalid_mic_corner"),
@@ -328,6 +324,8 @@ def validate_settings(kind: str, partial: dict) -> dict[str, Any]:
     validate_device_kind(kind)
     if not isinstance(partial, dict):
         raise vol.Invalid("invalid_settings")
+    if kind == DEVICE_KIND_KIOSK:
+        partial = {k: v for k, v in partial.items() if k not in LEGACY_KIOSK_SETTINGS}
     return dict(run_schema(_SETTINGS_SCHEMAS[kind], partial))
 
 

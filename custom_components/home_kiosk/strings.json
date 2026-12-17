@@ -59,17 +59,6 @@
           "vegan": "Vegan"
         }
       },
-      "photo_interval": {
-        "name": "Photo interval",
-        "state": {
-          "m5": "5 min",
-          "m10": "10 min",
-          "m30": "30 min",
-          "h1": "1 hour",
-          "h3": "3 hours",
-          "daily": "Daily"
-        }
-      },
       "mic_corner": {
         "name": "Mic corner",
         "state": {
