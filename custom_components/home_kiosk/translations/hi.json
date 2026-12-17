@@ -66,6 +66,14 @@
           "right": "नीचे दाएँ"
         }
       },
+      "background_style": {
+        "name": "पृष्ठभूमि शैली",
+        "state": {
+          "atmospheric": "वायुमंडलीय",
+          "aurora": "हल्की ध्रुवीय ज्योति",
+          "minimal": "सादा ग्रेडिएंट"
+        }
+      },
       "clock_style": {
         "name": "घड़ी की शैली",
         "state": {
@@ -85,6 +93,11 @@
     "sensor": {
       "last_seen": {
         "name": "आख़िरी बार दिखा"
+      }
+    },
+    "text": {
+      "weather_entity": {
+        "name": "मौसम एंटिटी"
       }
     }
   },

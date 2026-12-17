@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Hindi translation: adds the missing `background_style` select and `weather_entity` text labels. A test now checks that every translation has the same keys as `strings.json`.
+
 ## 0.4.2
 
 Messages to displays
