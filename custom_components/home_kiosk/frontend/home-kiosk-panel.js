@@ -38,7 +38,6 @@ const CLOCK_STYLES = [
 const WEATHER_ENTITY_MAX = 80;
 
 const PAIR_POLL_MS = 3000;
-const PAIR_DEFAULT_NAME = "Living room TV";
 
 const PAIR_ERRORS = {
   invalid_code: "That code is not waiting. Check the TV.",
@@ -411,6 +410,18 @@ const STYLE = `
     scrollbar-width: none;
   }
   .tabs::-webkit-scrollbar { display: none; }
+  .tabs-wrap.fade-end {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+  }
+  .tabs-wrap.fade-start {
+    -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent);
+    mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent);
+  }
+  .tabs-wrap.fade-start.fade-end {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
+  }
   .tab {
     position: relative;
     display: inline-flex;
@@ -425,6 +436,7 @@ const STYLE = `
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
+    flex: none;
   }
   .tab:hover { color: var(--hk-text); }
   .tab[aria-selected="true"] { color: var(--hk-text); }
@@ -771,6 +783,20 @@ const STYLE = `
   .pair-msg { font-size: 13px; min-height: 20px; margin: 0; }
   .pair-msg.bad { color: var(--hk-error); }
   .pair-msg.good { color: var(--hk-success); }
+  .pair-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--hk-accent);
+    background: color-mix(in srgb, var(--hk-accent) 10%, var(--hk-surface));
+  }
+  .pair-banner[hidden] { display: none; }
+  .pair-banner p { margin: 0; font-weight: 500; }
+  .pair-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .waiting {
     margin-top: 18px;
     padding-top: 14px;
@@ -807,11 +833,13 @@ const STYLE = `
 
   /* Devices */
   .device-head {
-    display: flex;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
     align-items: center;
     gap: 14px;
-    flex-wrap: wrap;
   }
+  .device-head .btn { position: relative; }
+  .btn-label { white-space: nowrap; }
   .device-icon {
     display: grid;
     place-items: center;
@@ -822,7 +850,7 @@ const STYLE = `
     color: var(--hk-text);
   }
   .device-icon .icon { width: 22px; height: 22px; }
-  .device-title { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; }
+  .device-title { min-width: 0; display: grid; gap: 2px; }
   .rename {
     display: flex;
     align-items: center;
@@ -871,12 +899,15 @@ const STYLE = `
     gap: 18px 28px;
   }
   .settings .wide { grid-column: 1 / -1; }
+  .settings > * { min-width: 0; }
   .night {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     gap: 8px;
   }
+  .night > * { min-width: 0; }
+  .night input { min-width: 0; }
   .night span { color: var(--hk-muted); font-size: 13px; }
   .swatches {
     display: grid;
@@ -896,6 +927,7 @@ const STYLE = `
     border-radius: 14px;
     border: 1px solid var(--hk-line);
     cursor: pointer;
+    min-width: 0;
   }
   .swatch input { position: absolute; opacity: 0; pointer-events: none; }
   .swatch:has(input:checked) { border-color: var(--hk-accent); box-shadow: 0 0 0 1px var(--hk-accent); }
@@ -930,7 +962,7 @@ const STYLE = `
   }
   .swatch .check .icon { width: 14px; height: 14px; stroke-width: 2.6; }
   .swatch:has(input:checked) .check { display: grid; }
-  .swatch .s-name { font-weight: 600; font-size: 13px; padding: 0 4px; }
+  .swatch .s-name { font-weight: 600; font-size: 13px; padding: 0 4px; min-width: 0; overflow-wrap: break-word; hyphens: auto; }
   .swatch .s-desc { color: var(--hk-muted); font-size: 12px; padding: 0 4px; line-height: 1.35; }
 
   /* Festivals */
@@ -1117,10 +1149,27 @@ const STYLE = `
     .day b { font-size: 26px; }
     .pair { grid-template-columns: 1fr; gap: 18px; }
     .settings { grid-template-columns: 1fr; }
-    .swatches { grid-template-columns: repeat(3, minmax(96px, 1fr)); overflow-x: auto; }
+    .swatches { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .two-col { grid-template-columns: 1fr; }
     .editing { margin: 6px -10px; padding: 14px 10px; }
     .fest-table th.col { width: 64px; }
+  }
+  @media (max-width: 420px) {
+    .night { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .swatches { gap: 8px; }
+    .swatch { padding: 6px 6px 8px; gap: 6px; }
+    .swatch .s-name { font-size: 12px; padding: 0 2px; }
+    .device-head { gap: 10px; }
+    .device-head .btn-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+    }
+    .device-head .btn.danger-text { min-width: 38px; padding: 0 8px; }
+    .rename.rename-open input.name-input { flex: 1 1 100%; }
   }
 `;
 
@@ -1155,6 +1204,11 @@ class HomeKioskPanel extends BaseElement {
     this._tab = "dates";
     this._festQuery = "";
     this._pairCard = null;
+    this._pairOpen = false;
+    this._pairPending = 0;
+    this._pairBanner = null;
+    this._pairCode = null;
+    this._tabsObserver = null;
     this._pairTimer = null;
     this._pairBusy = false;
     this._toastTimer = null;
@@ -1198,12 +1252,23 @@ class HomeKioskPanel extends BaseElement {
       this._bootstrap();
     }
     document.addEventListener("visibilitychange", this._onVisibility);
+    if (typeof ResizeObserver !== "undefined" && this._tabsEl && !this._tabsObserver) {
+      this._tabsObserver = new ResizeObserver(() => {
+        this._revealSelectedTab();
+        this._updateTabFade();
+      });
+      this._tabsObserver.observe(this._tabsEl);
+    }
     this._syncPairPolling();
   }
 
   disconnectedCallback() {
     document.removeEventListener("visibilitychange", this._onVisibility);
     this._stopPairPolling();
+    if (this._tabsObserver) {
+      this._tabsObserver.disconnect();
+      this._tabsObserver = null;
+    }
     if (this._toastTimer) {
       clearTimeout(this._toastTimer);
       this._toastTimer = null;
@@ -1241,13 +1306,15 @@ class HomeKioskPanel extends BaseElement {
       h("div", { class: "titles" }, h("h1", { text: "Home Kiosk" })),
       h("div", { class: "masthead-actions" }, this._liveChip, refreshBtn),
     );
-    const lede = h("p", { class: "lede", text: "Family dates, festivals and display settings for the kiosk and TVs at home." });
+    const lede = h("p", { class: "lede", text: "Family dates, festivals and display settings for your Home Kiosk displays." });
 
     this._banner = h("div", { class: "alert", role: "alert", hidden: true });
     this._upcoming = h("section", { "aria-label": "Coming up" });
     this._tabsEl = h("div", { class: "tabs", role: "tablist", "aria-label": "Home Kiosk sections" });
+    this._tabsEl.addEventListener("scroll", () => this._updateTabFade());
+    this._tabsWrap = h("div", { class: "tabs-wrap" }, this._tabsEl);
     this._panelEl = h("div", { role: "tabpanel", id: "hk-panel", tabindex: "-1" });
-    this._body = h("div", null, this._upcoming, this._tabsEl, this._panelEl);
+    this._body = h("div", null, this._upcoming, this._tabsWrap, this._panelEl);
     this._stateEl = h("div");
 
     this._toast = h("div", { class: "toast-region", role: "status", "aria-live": "polite" });
@@ -1518,6 +1585,33 @@ class HomeKioskPanel extends BaseElement {
       const tab = this.shadowRoot.getElementById(`hk-tab-${id}`);
       if (tab) tab.focus();
     }
+    const selected = this.shadowRoot.getElementById(`hk-tab-${id}`);
+    if (selected && typeof selected.scrollIntoView === "function") {
+      selected.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    this._updateTabFade();
+  }
+
+  /** Scroll the tab bar (only the bar, never the page) so the selected tab is in view. */
+  _revealSelectedTab() {
+    const bar = this._tabsEl;
+    const tab = this.shadowRoot && this.shadowRoot.getElementById(`hk-tab-${this._tab}`);
+    if (!bar || !tab) return;
+    const barBox = bar.getBoundingClientRect();
+    const tabBox = tab.getBoundingClientRect();
+    if (tabBox.left < barBox.left) bar.scrollLeft -= barBox.left - tabBox.left + 8;
+    else if (tabBox.right > barBox.right) bar.scrollLeft += tabBox.right - barBox.right + 8;
+  }
+
+  /** Fade the edge of the tab bar that has tabs scrolled out of view. */
+  _updateTabFade() {
+    const bar = this._tabsEl;
+    const wrap = this._tabsWrap;
+    if (!bar || !wrap) return;
+    const left = Math.abs(bar.scrollLeft);
+    const hidden = bar.scrollWidth - bar.clientWidth;
+    wrap.classList.toggle("fade-start", left > 1);
+    wrap.classList.toggle("fade-end", hidden - left > 1);
   }
 
   _renderTabs() {
@@ -1553,6 +1647,7 @@ class HomeKioskPanel extends BaseElement {
       }, label, id in counts ? h("span", { class: "count", text: counts[id] }) : null);
     });
     this._tabsEl.replaceChildren(...tabs);
+    this._updateTabFade();
   }
 
   _renderUpcoming() {
@@ -1824,19 +1919,63 @@ class HomeKioskPanel extends BaseElement {
       this._renameDraft = "";
       this._renameError = "";
     }
-    const parts = [this._getPairCard()];
+    const parts = [this._getPairBanner()];
+    const toggle = this._renderPairToggle();
     if (devices.length === 0) {
       parts.push(
         h("section", { class: "section" },
           h("div", { class: "empty" },
             h("strong", { text: "No displays yet" }),
-            h("p", { text: "The kiosk appears here once it connects to Home Assistant. Pair a TV with the code it shows." }),
+            h("p", { text: "A kiosk shows up here once it connects to Home Assistant. You can also pair a TV." }),
+            toggle,
           ),
         ),
       );
     }
     for (const d of devices) parts.push(this._renderDevice(d));
+    if (devices.length > 0) parts.push(h("div", { class: "pair-actions" }, toggle));
+    // Always built, even while closed, so polling keeps the waiting list and banner current.
+    const pairCard = this._getPairCard();
+    if (this._pairOpen) parts.push(pairCard);
+    this._updatePairBanner();
     return h("div", { class: "stack" }, ...parts);
+  }
+
+  _renderPairToggle() {
+    return h("button", {
+      type: "button",
+      class: "btn quiet",
+      "aria-expanded": this._pairOpen ? "true" : "false",
+      "aria-controls": "hk-pair-card",
+      dataset: { fk: "pair-open" },
+      onclick: () => {
+        if (this._pairOpen) {
+          this._pairOpen = false;
+          this._render();
+        } else {
+          this._openPair();
+        }
+      },
+    }, this._pairOpen ? "Hide pairing" : "Pair a TV");
+  }
+
+  _openPair() {
+    this._pairOpen = true;
+    this._render();
+    if (this._pairCode) this._pairCode.focus();
+  }
+
+  _getPairBanner() {
+    if (this._pairBanner) return this._pairBanner;
+    this._pairBanner = h("div", { class: "pair-banner", role: "status", hidden: true },
+      h("p", { text: "A TV is waiting to be paired." }),
+      h("button", { type: "button", class: "btn primary", dataset: { fk: "pair-now" }, onclick: () => this._openPair() }, "Pair now"),
+    );
+    return this._pairBanner;
+  }
+
+  _updatePairBanner() {
+    if (this._pairBanner) this._pairBanner.hidden = this._pairOpen || this._pairPending === 0;
   }
 
   _pairErrorText(err) {
@@ -1870,6 +2009,8 @@ class HomeKioskPanel extends BaseElement {
     try {
       const res = await this._send({ type: "home_kiosk/pair_pending" });
       const pending = (res && res.pending) || [];
+      this._pairPending = pending.length;
+      this._updatePairBanner();
       this._pairCount.replaceChildren(
         pending.length === 0
           ? "No displays are waiting."
@@ -1914,10 +2055,11 @@ class HomeKioskPanel extends BaseElement {
       if (digits !== code.value) code.value = digits;
       if (msg.classList.contains("bad")) showMsg("");
     });
-    const name = h("input", { type: "text", maxLength: 40, value: PAIR_DEFAULT_NAME, "aria-label": "Display name", dataset: { fk: "pair-name" } });
+    this._pairCode = code;
+    const name = h("input", { type: "text", maxLength: 40, placeholder: "e.g. Living room", "aria-label": "Display name", dataset: { fk: "pair-name" } });
     const pairBtn = h("button", { type: "submit", class: "btn primary", dataset: { fk: "pair-submit" } }, "Pair display");
     // noValidate: the panel's own messages explain a bad code or name, not the browser's bubble.
-    const form = h("form", { class: "pair-form", "aria-label": "Pair a display", noValidate: true },
+    const form = h("form", { class: "pair-form", "aria-label": "Pair a TV", noValidate: true },
       h("div", { class: "pair-fields" },
         h("label", { class: "field" }, h("span", { class: "label", text: "Code" }), code),
         h("label", { class: "field" }, h("span", { class: "label", text: "Name" }), name),
@@ -1934,7 +2076,12 @@ class HomeKioskPanel extends BaseElement {
         code.focus();
         return;
       }
-      if (label.length < 1 || label.length > 40) {
+      if (label.length < 1) {
+        showMsg("Enter a name.", "bad");
+        name.focus();
+        return;
+      }
+      if (label.length > 40) {
         showMsg("Give the display a name of 1 to 40 characters.", "bad");
         name.focus();
         return;
@@ -1946,7 +2093,7 @@ class HomeKioskPanel extends BaseElement {
         const paired = (res && res.name) || label;
         showMsg(`Paired ${paired}.`, "good");
         this._setStatus(`Paired ${paired}.`, false);
-        name.value = PAIR_DEFAULT_NAME;
+        name.value = "";
         this._refreshPending();
       } catch (err) {
         showMsg(this._pairErrorText(err), "bad");
@@ -1973,10 +2120,10 @@ class HomeKioskPanel extends BaseElement {
     }, "Cancel all");
     this._pairList = h("div", { class: "list" });
 
-    const card = h("section", { class: "section", "aria-labelledby": "hk-pair-title" },
+    const card = h("section", { class: "section", id: "hk-pair-card", "aria-labelledby": "hk-pair-title" },
       h("div", { class: "pair" },
         h("div", null,
-          h("h2", { id: "hk-pair-title", text: "Pair a display" }),
+          h("h2", { id: "hk-pair-title", text: "Pair a TV" }),
           h("ol", { class: "steps" },
             h("li", { text: "Open Home Kiosk on the TV. It must be on this network." }),
             h("li", { text: "Type the 6-digit code the TV shows." }),
@@ -2122,6 +2269,7 @@ class HomeKioskPanel extends BaseElement {
     const removeBtn = h("button", {
       type: "button",
       class: "btn danger-text",
+      "aria-label": `Remove ${d.name}`,
       dataset: { fk: `dev-${d.device_id}-remove` },
       onclick: async () => {
         if (!globalThis.confirm(`Remove "${d.name}"?`)) return;
@@ -2132,7 +2280,7 @@ class HomeKioskPanel extends BaseElement {
           this._setStatus(err && err.message ? err.message : "Remove failed.", true);
         }
       },
-    }, "Remove");
+    }, icon("trash"), h("span", { class: "btn-label", text: "Remove" }));
 
     const head = h("div", { class: "device-head" },
       h("div", { class: "device-icon" }, icon(isKiosk ? "tablet" : "tv")),
