@@ -37,6 +37,11 @@ const BACKGROUND_STYLES = [
   ["MINIMAL", "Minimal gradient"],
 ];
 
+const CLOCK_STYLES = [
+  ["GLASS", "Glass"],
+  ["LUMINOUS", "Luminous"],
+];
+
 const WEATHER_ENTITY_MAX = 80;
 
 const PAIR_POLL_MS = 3000;
@@ -2023,6 +2028,15 @@ class HomeKioskPanel extends BaseElement {
     const save = (partial) => this._saveDeviceSetting(d.device_id, partial);
     const fk = (k) => ({ fk: `dev-${d.device_id}-${k}` });
     const body = h("div", { class: "settings" });
+    const clock = h("fieldset", { class: "segmented", role: "radiogroup", "aria-label": "Clock style" });
+    for (const [val, label] of CLOCK_STYLES) {
+      const radio = h("input", { type: "radio", name: `clock-${d.device_id}`, value: val, checked: (settings.clock_style || "GLASS") === val, dataset: fk(`clock-${val}`) });
+      radio.addEventListener("change", () => {
+        if (radio.checked) save({ clock_style: val });
+      });
+      clock.appendChild(h("label", { class: "choice" }, radio, label));
+    }
+    const clockField = h("div", { class: "field" }, h("span", { class: "label", text: "Clock" }), clock);
     if (isKiosk) {
       const intSel = options(h("select", { dataset: fk("interval") }), PHOTO_INTERVALS, settings.photo_interval || "DAILY");
       intSel.addEventListener("change", () => save({ photo_interval: intSel.value }));
@@ -2049,6 +2063,7 @@ class HomeKioskPanel extends BaseElement {
           h("div", { class: "night" }, startIn, h("span", { text: "to" }), endIn),
         ),
         h("div", { class: "field" }, h("span", { class: "label", text: "Mic button" }), corner),
+        clockField,
         h("div", { class: "field" },
           h("label", { class: "switch-row" },
             h("span", { class: "label", text: "Voice assistant" }),
@@ -2104,6 +2119,7 @@ class HomeKioskPanel extends BaseElement {
       weatherIn.addEventListener("change", () => save({ weather_entity: weatherIn.value.trim() }));
       body.append(
         styleGroup,
+        clockField,
         h("label", { class: "field" }, h("span", { class: "label", text: "Weather" }), weatherIn, datalist, note),
       );
     }

@@ -387,6 +387,7 @@ async def test_device_default_names_unique(hass):
     assert tv["settings"] == dict(const.TV_DEFAULTS) == {
         "background_style": "ATMOSPHERIC",
         "weather_entity": "weather.home",
+        "clock_style": "GLASS",
     }
 
     # A freed name is reused.
@@ -779,6 +780,7 @@ async def test_load_normalizes_stored_tv_photo_interval(hass, hass_storage):
     assert dict(store.get_device(tv_id).settings) == {
         "background_style": "AURORA",
         "weather_entity": "weather.home",
+        "clock_style": "GLASS",
     }
     # The kiosk keeps its photo interval and gains the other defaults.
     assert dict(store.get_device(kiosk_id).settings) == {

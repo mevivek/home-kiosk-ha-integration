@@ -219,6 +219,7 @@ async def test_tv_background_select_and_weather_text_entities(hass, setup):
     device_entities = er.async_entries_for_device(ent_reg, device.id, include_disabled_entities=True)
     assert {e.unique_id for e in device_entities} == {
         f"home_kiosk_{tv_id}_background_style",
+        f"home_kiosk_{tv_id}_clock_style",
         f"home_kiosk_{tv_id}_weather_entity",
         f"home_kiosk_{tv_id}_last_seen",
     }
@@ -239,6 +240,7 @@ async def test_tv_background_select_and_weather_text_entities(hass, setup):
     assert dict(store.get_device(tv_id).settings) == {
         "background_style": "AURORA",
         "weather_entity": "weather.garden",
+        "clock_style": "GLASS",
     }
     # Each change pushed to subscribers (listeners) with the new settings.
     assert len(events) == 2
@@ -250,6 +252,36 @@ async def test_tv_background_select_and_weather_text_entities(hass, setup):
     with pytest.raises(Exception):
         await hass.services.async_call("text", "set_value", {"entity_id": weather_eid, "value": "light.x"}, blocking=True)
     assert store.get_device(tv_id).settings["weather_entity"] == "weather.garden"
+
+
+@pytest.mark.parametrize("kind", ["kiosk", "tv"])
+async def test_clock_style_select_entity(hass, setup, kind):
+    _entry, store = setup
+    device_id = new_id()
+    await store.async_register(device_id, kind, "1.0", user_id="u1")
+    await hass.async_block_till_done()
+
+    ent_reg = er.async_get(hass)
+    clock_eid = ent_reg.async_get_entity_id(Platform.SELECT, DOMAIN, f"home_kiosk_{device_id}_clock_style")
+    assert clock_eid is not None
+    state = hass.states.get(clock_eid)
+    assert state.state == "glass"
+    assert list(state.attributes["options"]) == ["glass", "luminous"]
+
+    events: list[dict] = []
+    unsub = store.async_add_listener(lambda: events.append(store.snapshot()))
+    await hass.services.async_call("select", "select_option", {"entity_id": clock_eid, "option": "luminous"}, blocking=True)
+    unsub()
+    await hass.async_block_till_done()
+
+    assert store.get_device(device_id).settings["clock_style"] == "LUMINOUS"
+    assert hass.states.get(clock_eid).state == "luminous"
+    pushed = next(d for d in events[-1]["devices"] if d["device_id"] == device_id)
+    assert pushed["settings"]["clock_style"] == "LUMINOUS"
+
+    with pytest.raises(Exception):
+        await hass.services.async_call("select", "select_option", {"entity_id": clock_eid, "option": "neon"}, blocking=True)
+    assert store.get_device(device_id).settings["clock_style"] == "LUMINOUS"
 
 
 async def test_remove_config_entry_device_removes_store_device(hass, setup):

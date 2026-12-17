@@ -1,4 +1,4 @@
-"""Select entities for shared diet, kiosk photo interval / mic corner and TV background style."""
+"""Select entities for shared diet, kiosk photo interval / mic corner, TV background style and device clock style."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
     BACKGROUND_STYLES,
+    CLOCK_STYLES,
     DEVICE_KIND_KIOSK,
     DEVICE_KIND_TV,
     DIET_OPTIONS,
@@ -18,6 +19,7 @@ from .const import (
     OP_SET_DIET,
     PHOTO_INTERVALS,
     SETTING_BACKGROUND_STYLE,
+    SETTING_CLOCK_STYLE,
     SETTING_MIC_CORNER,
     SETTING_PHOTO_INTERVAL,
 )
@@ -35,6 +37,7 @@ async def async_setup_entry(
     known_intervals: set[str] = set()
     known_styles: set[str] = set()
     known_corners: set[str] = set()
+    known_clocks: set[str] = set()
     initial_done = False
 
     def _sync() -> list[SelectEntity]:
@@ -48,7 +51,11 @@ async def async_setup_entry(
         known_corners.intersection_update(
             {d.device_id for d in store.devices if d.kind == DEVICE_KIND_KIOSK}
         )
+        known_clocks.intersection_update({d.device_id for d in store.devices})
         for device in store.devices:
+            if device.device_id not in known_clocks:
+                known_clocks.add(device.device_id)
+                added.append(DeviceClockStyleSelect(entry, store, device.device_id))
             if device.kind == DEVICE_KIND_TV:
                 if device.device_id not in known_styles:
                     known_styles.add(device.device_id)
@@ -120,6 +127,30 @@ class DeviceBackgroundStyleSelect(KioskDeviceEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         await self._apply_setting(SETTING_BACKGROUND_STYLE, option.upper())
+
+
+class DeviceClockStyleSelect(KioskDeviceEntity, SelectEntity):
+    """Per-device (kiosk or TV) clock look."""
+
+    _attr_translation_key = "clock_style"
+
+    def __init__(
+        self, entry: ConfigEntry, store: KioskStore, device_id: str
+    ) -> None:
+        super().__init__(entry, store, device_id)
+        self._attr_unique_id = f"home_kiosk_{device_id}_clock_style"
+        self._attr_options = [opt.lower() for opt in CLOCK_STYLES]
+
+    @property
+    def current_option(self) -> str | None:
+        device = self._device
+        if device is None:
+            return None
+        value = device.settings.get(SETTING_CLOCK_STYLE)
+        return value.lower() if isinstance(value, str) else None
+
+    async def async_select_option(self, option: str) -> None:
+        await self._apply_setting(SETTING_CLOCK_STYLE, option.upper())
 
 
 class DevicePhotoIntervalSelect(KioskDeviceEntity, SelectEntity):

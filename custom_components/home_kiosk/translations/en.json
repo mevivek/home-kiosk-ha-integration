@@ -84,6 +84,13 @@
           "aurora": "Ambient aurora",
           "minimal": "Minimal gradient"
         }
+      },
+      "clock_style": {
+        "name": "Clock style",
+        "state": {
+          "glass": "Glass",
+          "luminous": "Luminous"
+        }
       }
     },
     "time": {

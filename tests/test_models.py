@@ -62,10 +62,12 @@ def test_settings_defaults_and_rejects():
         "night_end": "06:00",
         "mic_corner": "RIGHT",
         "voice_enabled": False,
+        "clock_style": "GLASS",
     }
     assert models.default_settings("tv") == {
         "background_style": "ATMOSPHERIC",
         "weather_entity": "weather.home",
+        "clock_style": "GLASS",
     }
     assert const.PHOTO_INTERVALS == ("M5", "M10", "M30", "H1", "H3", "DAILY")
 
@@ -102,6 +104,7 @@ def test_tv_settings_defaults():
     assert dict(const.TV_DEFAULTS) == {
         "background_style": "ATMOSPHERIC",
         "weather_entity": "weather.home",
+        "clock_style": "GLASS",
     }
     assert models.default_settings("tv") == dict(const.TV_DEFAULTS)
     for style in const.BACKGROUND_STYLES:
@@ -111,6 +114,23 @@ def test_tv_settings_defaults():
     for bad in ("aurora", "NIGHT", "", None, 1):
         with pytest.raises(vol.Invalid):
             models.validate_settings("tv", {"background_style": bad})
+
+
+@pytest.mark.parametrize("kind", ["kiosk", "tv"])
+def test_clock_style_validation_and_default(kind):
+    assert const.CLOCK_STYLES == ("GLASS", "LUMINOUS")
+    assert models.default_settings(kind)["clock_style"] == "GLASS"
+    for style in const.CLOCK_STYLES:
+        assert models.validate_settings(kind, {"clock_style": style}) == {
+            "clock_style": style
+        }
+    for bad in ("glass", "Luminous", "NEON", "", None, 1, True):
+        with pytest.raises(vol.Invalid):
+            models.validate_settings(kind, {"clock_style": bad})
+    # Devices stored before clock_style existed gain the default on load,
+    # and a stored choice is kept.
+    assert models.normalize_settings(kind, {})["clock_style"] == "GLASS"
+    assert models.normalize_settings(kind, {"clock_style": "LUMINOUS"})["clock_style"] == "LUMINOUS"
 
 
 def test_tv_rejects_photo_interval():
@@ -141,7 +161,7 @@ def test_tv_weather_entity_validation():
 def test_normalize_settings_drops_unknown_and_fills_defaults():
     assert models.normalize_settings(
         "tv", {"photo_interval": "H1", "background_style": "MINIMAL"}
-    ) == {"background_style": "MINIMAL", "weather_entity": "weather.home"}
+    ) == {"background_style": "MINIMAL", "weather_entity": "weather.home", "clock_style": "GLASS"}
     assert models.normalize_settings("tv", {}) == dict(const.TV_DEFAULTS)
     kiosk = models.normalize_settings("kiosk", {"mic_corner": "LEFT", "bogus": 1})
     assert kiosk == {**const.KIOSK_DEFAULTS, "mic_corner": "LEFT"}
