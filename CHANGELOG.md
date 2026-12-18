@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.4
 
 Panel
 - Clock hint: under **Clock** in the Displays tab, a short hint explains Glass (frosted glass that refracts the sky) and Luminous (lit serif text with a soft glow), and says the chosen style shows all day and night, dimmed at night, and that a tap never changes it.
