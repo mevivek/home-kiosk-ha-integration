@@ -751,6 +751,32 @@ async def test_unbound_saved_device_is_claimed_once(hass, hass_storage):
         await store.async_register(kiosk_id, "kiosk", "1.0", user_id=WRITER)
 
 
+async def test_load_kiosk_without_presence_sensor_reads_empty(hass, hass_storage):
+    kiosk_id = new_id()
+    hass_storage[const.STORAGE_KEY] = {
+        "version": const.STORAGE_VERSION,
+        "key": const.STORAGE_KEY,
+        "data": {
+            "revision": 1,
+            "devices": [
+                {
+                    "device_id": kiosk_id,
+                    "kind": "kiosk",
+                    "name": "Kiosk",
+                    "settings": {"night_start": "22:00"},
+                    "last_seen": None,
+                    "app_version": None,
+                    "owner_user_id": None,
+                }
+            ],
+        },
+    }
+    store = await _store(hass)
+    settings = store.get_device(kiosk_id).settings
+    assert settings["presence_sensor"] == ""
+    assert settings["night_start"] == "22:00"
+
+
 async def test_load_drops_stored_photo_interval(hass, hass_storage):
     tv_id, kiosk_id = new_id(), new_id()
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Presence sensor setting
+- Presence sensor setting: kiosk displays have a per-device `presence_sensor` (a `binary_sensor` entity with device class motion, occupancy or presence, or none), chosen in the panel and synced like `clock_style`. A kiosk that follows it never turns on its camera while the sensor is reachable. Additive, so `API_VERSION` stays `1`.
+
+Compatibility / rollout
+- Install this integration version before updating the kiosk app that sends `presence_sensor`: older integrations refuse unknown device-setting keys. The kiosk only sends the key when a sensor is set, so only owners who choose a sensor in the panel are affected; going back to an older integration after choosing a sensor leaves that kiosk's device-settings sync refused until the sensor is cleared.
+
 ## 0.4.3
 
 Notify entities

@@ -26,10 +26,11 @@ Requires Home Assistant 2026.10.4 or newer.
   - Dynamic catalogue switches: `switch` per published festival/holiday (`show` and `art`), removed from the registry if dropped from a republished catalogue while preserving stored toggle choices.
   - `select.home_kiosk_diet`: `not_set`, `vegetarian`, `jain`, `eggetarian`, `non_vegetarian`, `vegan`.
 - **Per registered display (`Kiosk` or `TV`):**
-  - Kiosk: `night_start` & `night_end` (`time`), `mic_corner` (`select`), `voice_enabled` (`switch`), `clock_style` (`select`), `last_seen` (`sensor`).
+  - Kiosk: `night_start` & `night_end` (`time`), `mic_corner` (`select`), `voice_enabled` (`switch`), `clock_style` (`select`), `last_seen` (`sensor`). `presence_sensor` is a setting in the panel only (no entity).
   - TV: `background_style` (`select`), `clock_style` (`select`), `weather_entity` (`text`), `last_seen` (`sensor`).
   - Kiosk and TV: a `notify` entity named after the display (for example `notify.kitchen_kiosk`) for Home Assistant's **Send a notification message** action.
   - `clock_style` (kiosk and TV): `glass` (default) or `luminous`; synced as `GLASS` or `LUMINOUS`.
+  - `presence_sensor` (kiosk only): empty (default) or a `binary_sensor.*` entity id with device class motion, occupancy or presence, chosen in the panel and synced as is. A kiosk that follows it never turns on its camera while the sensor is reachable.
   - The Home Assistant device shows the manufacturer and model the display reports (else `Home Kiosk` and `Kiosk`/`TV`), its OS as the hardware version and the app version as the software version.
   - Deleting a registered device in Home Assistant removes it from the integration store.
 - **Sidebar panel (`Home Kiosk`, admin-only):**

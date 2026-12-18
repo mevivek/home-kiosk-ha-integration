@@ -27,6 +27,7 @@ from .const import (
     CATALOGUE_ID_PATTERN,
     CATALOGUE_KINDS,
     CLOCK_STYLES,
+    PRESENCE_SENSOR_PATTERN,
     DATE_KINDS,
     DEVICE_KIND_KIOSK,
     DEVICE_KIND_TV,
@@ -44,6 +45,7 @@ from .const import (
     NAME_MAX,
     SETTING_BACKGROUND_STYLE,
     SETTING_CLOCK_STYLE,
+    SETTING_PRESENCE_SENSOR,
     SETTING_MIC_CORNER,
     SETTING_NIGHT_END,
     SETTING_NIGHT_START,
@@ -59,6 +61,7 @@ from .const import (
 _CATALOGUE_ID_RE = re.compile(CATALOGUE_ID_PATTERN, re.ASCII)
 _TIME_RE = re.compile(TIME_PATTERN, re.ASCII)
 _WEATHER_ENTITY_RE = re.compile(WEATHER_ENTITY_PATTERN, re.ASCII)
+_PRESENCE_SENSOR_RE = re.compile(PRESENCE_SENSOR_PATTERN, re.ASCII)
 
 # A leap year, so 29 Feb counts as a valid day for a date with no year.
 _LEAP_YEAR = 2000
@@ -379,6 +382,13 @@ def _weather_entity(value: Any) -> str:
     return value
 
 
+def _presence_sensor(value: Any) -> str:
+    """Empty (no sensor), or a binary_sensor entity id."""
+    if not isinstance(value, str) or (value and not _PRESENCE_SENSOR_RE.fullmatch(value)):
+        raise vol.Invalid("invalid_presence_sensor")
+    return value
+
+
 _SETTINGS_SCHEMAS = {
     DEVICE_KIND_KIOSK: vol.Schema(
         {
@@ -387,6 +397,7 @@ _SETTINGS_SCHEMAS = {
             vol.Optional(SETTING_MIC_CORNER): _one_of(MIC_CORNERS, "invalid_mic_corner"),
             vol.Optional(SETTING_VOICE_ENABLED): _bool("invalid_voice_enabled"),
             vol.Optional(SETTING_CLOCK_STYLE): _one_of(CLOCK_STYLES, "invalid_clock_style"),
+            vol.Optional(SETTING_PRESENCE_SENSOR): _presence_sensor,
         }
     ),
     DEVICE_KIND_TV: vol.Schema(

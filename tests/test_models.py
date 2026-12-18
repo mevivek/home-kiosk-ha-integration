@@ -62,6 +62,7 @@ def test_settings_defaults_and_rejects():
         "mic_corner": "RIGHT",
         "voice_enabled": False,
         "clock_style": "GLASS",
+        "presence_sensor": "",
     }
     assert models.default_settings("tv") == {
         "background_style": "ATMOSPHERIC",
@@ -129,6 +130,46 @@ def test_clock_style_validation_and_default(kind):
     # and a stored choice is kept.
     assert models.normalize_settings(kind, {})["clock_style"] == "GLASS"
     assert models.normalize_settings(kind, {"clock_style": "LUMINOUS"})["clock_style"] == "LUMINOUS"
+
+
+def test_presence_sensor_validation_and_default():
+    assert const.SETTING_PRESENCE_SENSOR == "presence_sensor"
+    assert models.default_settings("kiosk")["presence_sensor"] == ""
+    assert "presence_sensor" not in models.default_settings("tv")
+    for good in ("", "binary_sensor.hall_motion", "binary_sensor.a1_2"):
+        assert models.validate_settings("kiosk", {"presence_sensor": good}) == {
+            "presence_sensor": good
+        }
+    for bad in (
+        "sensor.x",
+        "binary_sensor.Hall",
+        "binary_sensor.",
+        "binary_sensor.h\u0661ll",  # non-ASCII digit
+        "binary_sensor.hall motion",
+        "binary_sensor.hall\n",
+        " binary_sensor.hall",
+        None,
+        1,
+        True,
+        ["binary_sensor.hall"],
+    ):
+        with pytest.raises(vol.Invalid) as err:
+            models.validate_settings("kiosk", {"presence_sensor": bad})
+        assert "invalid_presence_sensor" in str(err.value)
+    # The TV refuses the kiosk-only key.
+    with pytest.raises(vol.Invalid):
+        models.validate_settings("tv", {"presence_sensor": ""})
+    with pytest.raises(vol.Invalid):
+        models.validate_settings("tv", {"presence_sensor": "binary_sensor.hall_motion"})
+    # Devices stored before the setting existed read "", and a stored choice is kept.
+    assert models.normalize_settings("kiosk", {"clock_style": "LUMINOUS"})["presence_sensor"] == ""
+    assert (
+        models.normalize_settings("kiosk", {"presence_sensor": "binary_sensor.hall_motion"})[
+            "presence_sensor"
+        ]
+        == "binary_sensor.hall_motion"
+    )
+    assert "presence_sensor" not in models.normalize_settings("tv", {"presence_sensor": "binary_sensor.x"})
 
 
 def test_kiosk_ignores_legacy_photo_interval():
