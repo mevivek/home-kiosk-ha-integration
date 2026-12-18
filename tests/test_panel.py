@@ -246,3 +246,23 @@ def test_panel_sends_announcements():
         "clearInterval",
     ):
         assert needle in source, needle
+
+
+def test_panel_clock_hint_explains_both_styles_and_the_owner_rules():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert 'h("p", { class: "hint", dataset: fk("clock-hint"), text: CLOCK_HINT })' in source
+    hint = source.split("const CLOCK_HINT = ", 1)[1].split(";\n", 1)[0]
+    assert "Glass" in hint and "Luminous" in hint
+    assert "dimmed at night" in hint
+    assert "a tap never changes it" in hint
+    # The hint is in the shared clock field, so it shows for kiosks and TVs.
+    assert source.index("const clockField") < source.index("if (isKiosk) {")
+
+
+def test_panel_tv_weather_is_a_picker_not_a_typed_box():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "weatherEntityOptions(" in source
+    assert "save({ weather_entity: weatherSel.value })" in source
+    assert "datalist" not in source
+    assert "weatherIn" not in source
+    assert 'placeholder: "weather.home"' not in source

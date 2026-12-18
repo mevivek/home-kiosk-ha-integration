@@ -35,7 +35,8 @@ const CLOCK_STYLES = [
   ["LUMINOUS", "Luminous"],
 ];
 
-const WEATHER_ENTITY_MAX = 80;
+/** Under the Clock choice: what the two styles are, and that the choice always shows. */
+const CLOCK_HINT = "Glass is frosted glass that refracts the sky behind the time. Luminous is lit serif text with a soft sky-tinted glow. The style you choose shows all day and night, dimmed at night; a tap never changes it.";
 
 const PAIR_POLL_MS = 3000;
 const ANN_POLL_MS = 30000;
@@ -148,6 +149,33 @@ export function presenceSensorOptions(states, saved) {
     out.push({ value: saved, label: `${saved} (not found)` });
   }
   return out;
+}
+
+/** The id the kiosk prefers when Home Assistant has several weather entities. */
+const PREFERRED_WEATHER_ENTITY = "weather.home";
+
+/**
+ * Options for the TV's weather select: "No weather" first, then every weather.* entity sorted by
+ * friendly name (the kiosk's order). A saved id that is not listed stays as "<id> (not found)".
+ * `suggested` is the entity the kiosk would pick on its own: the only one, else weather.home,
+ * else "" (the owner chooses).
+ */
+export function weatherEntityOptions(states, saved) {
+  const found = Object.entries(states || {})
+    .filter(([id]) => /^weather\.[a-z0-9_]{1,64}$/.test(id))
+    .map(([id, st]) => {
+      const name = st && st.attributes && typeof st.attributes.friendly_name === "string" ? st.attributes.friendly_name.trim() : "";
+      return { value: id, name: name || id, label: name && name !== id ? `${name} (${id})` : id };
+    })
+    .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.value.localeCompare(b.value));
+  let suggested = "";
+  if (found.length === 1) suggested = found[0].value;
+  else if (found.some((o) => o.value === PREFERRED_WEATHER_ENTITY)) suggested = PREFERRED_WEATHER_ENTITY;
+  const options = [{ value: "", label: "No weather" }, ...found.map(({ value, label }) => ({ value, label }))];
+  if (typeof saved === "string" && saved && !found.some((o) => o.value === saved)) {
+    options.push({ value: saved, label: `${saved} (not found)` });
+  }
+  return { options, suggested };
 }
 
 /** The last four characters of a device id (dashes removed, lowercase), to tell displays apart. */
@@ -2759,7 +2787,11 @@ class HomeKioskPanel extends BaseElement {
       });
       clock.appendChild(h("label", { class: "choice" }, radio, label));
     }
-    const clockField = h("div", { class: "field" }, h("span", { class: "label", text: "Clock" }), clock);
+    const clockField = h("div", { class: "field" },
+      h("span", { class: "label", text: "Clock" }),
+      clock,
+      h("p", { class: "hint", dataset: fk("clock-hint"), text: CLOCK_HINT }),
+    );
     if (isKiosk) {
       const startIn = h("input", { type: "time", value: settings.night_start || "23:00", "aria-label": "Night starts", dataset: fk("night-start") });
       startIn.addEventListener("change", () => save({ night_start: startIn.value }));
@@ -2819,27 +2851,23 @@ class HomeKioskPanel extends BaseElement {
           ),
         );
       }
-      const listId = `weather-${d.device_id}`;
-      const weatherIds = Object.keys((this._hass && this._hass.states) || {}).filter((id) => id.startsWith("weather.")).sort();
-      const datalist = h("datalist", { id: listId }, ...weatherIds.map((id) => h("option", { value: id })));
-      const weatherIn = h("input", {
-        type: "text",
-        maxLength: WEATHER_ENTITY_MAX,
-        placeholder: "weather.home",
-        value: typeof settings.weather_entity === "string" ? settings.weather_entity : "weather.home",
-        list: listId,
-        spellcheck: "false",
-        dataset: fk("weather"),
-      });
-      weatherIn.setAttribute("list", listId);
+      const savedWeather = typeof settings.weather_entity === "string" ? settings.weather_entity : PREFERRED_WEATHER_ENTITY;
+      const { options: weatherOpts, suggested } = weatherEntityOptions(this._hass && this._hass.states, savedWeather);
+      const weatherSel = h("select", { "aria-label": "Weather entity", dataset: fk("weather") },
+        ...weatherOpts.map((o) => h("option", { value: o.value, text: o.label })));
+      weatherSel.value = savedWeather;
       const note = h("span", { class: "note" });
+      const listedWeather = new Set(weatherOpts.filter((o) => !o.label.endsWith("(not found)")).map((o) => o.value));
+      const suggestedLabel = (weatherOpts.find((o) => o.value === suggested) || {}).label;
       const checkWeather = () => {
-        const v = weatherIn.value.trim();
+        const v = weatherSel.value;
         if (!v) {
-          note.textContent = "Empty: the TV shows no weather.";
+          note.textContent = "No weather: the TV shows none.";
           note.className = "note";
-        } else if (this._hass && this._hass.states && !this._hass.states[v]) {
-          note.textContent = `${v} is not an entity in Home Assistant.`;
+        } else if (!listedWeather.has(v)) {
+          note.textContent = suggestedLabel
+            ? `${v} is not an entity in Home Assistant. Suggested: ${suggestedLabel}.`
+            : `${v} is not an entity in Home Assistant. Choose another.`;
           note.className = "note warn";
         } else {
           note.textContent = "The TV shows the weather from this entity.";
@@ -2847,12 +2875,14 @@ class HomeKioskPanel extends BaseElement {
         }
       };
       checkWeather();
-      weatherIn.addEventListener("input", checkWeather);
-      weatherIn.addEventListener("change", () => save({ weather_entity: weatherIn.value.trim() }));
+      weatherSel.addEventListener("change", () => {
+        checkWeather();
+        save({ weather_entity: weatherSel.value });
+      });
       body.append(
         styleGroup,
         clockField,
-        h("label", { class: "field" }, h("span", { class: "label", text: "Weather" }), weatherIn, datalist, note),
+        h("label", { class: "field" }, h("span", { class: "label", text: "Weather" }), weatherSel, note),
       );
     }
 
