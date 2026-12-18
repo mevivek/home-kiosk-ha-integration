@@ -6,7 +6,7 @@ const panelPath = process.argv[2];
 const {
   nextOccurrence, daysUntil, countdownText, milestoneText, upcomingDates, relativeTime,
   displayNameError, shortDeviceId, deviceDetailRows, artCellState,
-  secondsUntilMidnight, announcementDuration, timeLeft, presenceSensorOptions,
+  secondsUntilMidnight, announcementDuration, timeLeft, presenceSensorOptions, weatherEntityOptions,
 } = await import(pathToFileURL(panelPath).href);
 
 const ymd = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()];
@@ -158,6 +158,38 @@ assert.equal(timeLeft(at(86400), annNow), "1 day");
   // A listed saved id is not duplicated; no states is just None.
   assert.equal(presenceSensorOptions(states, "binary_sensor.b_hall").length, 4);
   assert.deepEqual(presenceSensorOptions(undefined, ""), [{ value: "", label: "None" }]);
+}
+
+{
+  const states = {
+    "weather.b_met": { attributes: { friendly_name: "Met Office" } },
+    "weather.a_home": { attributes: { friendly_name: "Backyard" } },
+    "weather.c_plain": { attributes: {} },
+    "sensor.not_weather": { attributes: { friendly_name: "Nope" } },
+    "weather.Bad-Id": { attributes: {} },
+  };
+  const r = weatherEntityOptions(states, "weather.b_met");
+  assert.deepEqual(r.options, [
+    { value: "", label: "No weather" },
+    { value: "weather.a_home", label: "Backyard (weather.a_home)" },
+    { value: "weather.b_met", label: "Met Office (weather.b_met)" },
+    { value: "weather.c_plain", label: "weather.c_plain" },
+  ]);
+  // Several entities and no weather.home: nothing suggested, the owner chooses.
+  assert.equal(r.suggested, "");
+  // weather.home wins among several.
+  const withHome = { ...states, "weather.home": { attributes: { friendly_name: "Zed" } } };
+  assert.equal(weatherEntityOptions(withHome, "").suggested, "weather.home");
+  // The only entity is the suggestion, whatever it is called.
+  assert.equal(weatherEntityOptions({ "weather.only": { attributes: {} } }, "").suggested, "weather.only");
+  // A saved id that is not listed stays as an extra option; empty saved ("no weather") adds none.
+  const kept = weatherEntityOptions(states, "weather.gone").options;
+  assert.deepEqual(kept[kept.length - 1], { value: "weather.gone", label: "weather.gone (not found)" });
+  assert.equal(kept.length, 5);
+  assert.equal(weatherEntityOptions(states, "").options.length, 4);
+  assert.equal(weatherEntityOptions(states, "weather.a_home").options.length, 4);
+  // No states: just "No weather", no suggestion.
+  assert.deepEqual(weatherEntityOptions(undefined, ""), { options: [{ value: "", label: "No weather" }], suggested: "" });
 }
 
 console.log("panel helpers ok");
