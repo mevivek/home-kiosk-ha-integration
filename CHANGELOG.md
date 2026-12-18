@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Panel
+- Clock hint: under **Clock** in the Displays tab, a short hint explains Glass (frosted glass that refracts the sky) and Luminous (lit serif text with a soft glow), and says the chosen style shows all day and night, dimmed at night, and that a tap never changes it.
+- TV weather is now a picker of the `weather.*` entities in Home Assistant (with **No weather** first) instead of a typed box. If the saved entity is not in Home Assistant the picker keeps it as "(not found)" and suggests the one the kiosk would pick: the only weather entity, else `weather.home`. No WebSocket or storage changes.
+
 Presence sensor setting
 - Presence sensor setting: kiosk displays have a per-device `presence_sensor` (a `binary_sensor` entity with device class motion, occupancy or presence, or none), chosen in the panel and synced like `clock_style`. A kiosk that follows it never turns on its camera while the sensor is reachable. Additive, so `API_VERSION` stays `1`.
 
