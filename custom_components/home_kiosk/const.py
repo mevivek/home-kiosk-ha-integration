@@ -125,6 +125,7 @@ SETTING_VOICE_ENABLED: Final = "voice_enabled"
 SETTING_BACKGROUND_STYLE: Final = "background_style"
 SETTING_WEATHER_ENTITY: Final = "weather_entity"
 SETTING_CLOCK_STYLE: Final = "clock_style"
+SETTING_PRESENCE_SENSOR: Final = "presence_sensor"
 
 MIC_CORNERS: Final = ("LEFT", "RIGHT")
 # The Android BackgroundStyle enum names.
@@ -134,6 +135,8 @@ CLOCK_STYLES: Final = ("GLASS", "LUMINOUS")
 # Empty (no weather) or a weather entity id. ASCII classes only.
 WEATHER_ENTITY_PATTERN: Final = r"^weather\.[a-z0-9_]{1,64}$"
 WEATHER_ENTITY_MAX: Final = 80
+# Empty (no sensor) or a binary_sensor entity id. ASCII classes only. Kiosk only.
+PRESENCE_SENSOR_PATTERN: Final = r"^binary_sensor\.[a-z0-9_]+$"
 
 KIOSK_DEFAULTS: Final = MappingProxyType({
     SETTING_NIGHT_START: "23:00",
@@ -141,6 +144,7 @@ KIOSK_DEFAULTS: Final = MappingProxyType({
     SETTING_MIC_CORNER: "RIGHT",
     SETTING_VOICE_ENABLED: False,
     SETTING_CLOCK_STYLE: "GLASS",
+    SETTING_PRESENCE_SENSOR: "",
 })
 # Keys older kiosk builds may still send; accepted and ignored.
 LEGACY_KIOSK_SETTINGS: Final = frozenset({"photo_interval"})

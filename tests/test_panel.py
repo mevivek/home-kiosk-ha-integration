@@ -139,8 +139,18 @@ def test_panel_keeps_every_websocket_message():
         "background_style",
         "weather_entity",
         "clock_style",
+        "presence_sensor",
     ):
         assert f"{setting}:" in source, setting
+
+
+def test_panel_presence_sensor_is_kiosk_only_and_uses_the_save_path():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "save({ presence_sensor: " in source
+    kiosk_part, tv_part = source.split('} else if (d.kind === "tv") {', 1)
+    assert "presence_sensor" in kiosk_part.split("if (isKiosk) {")[-1]
+    assert "presence_sensor" not in tv_part.split("this._saveDeviceSetting")[0][:6000]
+    assert "Home Assistant sensor that tells this display someone is in the room." in source
 
 
 def test_panel_clock_styles_match_the_integration():

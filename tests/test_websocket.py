@@ -337,6 +337,72 @@ async def test_device_settings_only_own_and_valid(hass, env):
     assert dict(env.store.get_device(reader_device).settings) == dict(const.KIOSK_DEFAULTS)
 
 
+async def test_presence_sensor_ws_round_trip_and_subscribe(hass, env):
+    device_id = new_id()
+    result = _ok(await _register(env.reader, device_id))
+    assert result["settings"]["presence_sensor"] == ""
+    revision = env.store.revision
+
+    def call(settings, target=device_id):
+        return {
+            "type": "home_kiosk/device_settings",
+            "api_version": API,
+            "device_id": target,
+            "settings": settings,
+        }
+
+    def snapshot_settings(snapshot):
+        return next(d for d in snapshot["devices"] if d["device_id"] == device_id)["settings"]
+
+    sub = {"type": "home_kiosk/subscribe", "api_version": API, "after_revision": revision, "epoch": env.store.epoch}
+    await env.reader.send_json_auto_id(sub)
+    resp = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    sub_id = resp["id"]
+    assert resp["success"] is True
+    replay = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert replay["event"]["changes"] == []
+
+    sensor = "binary_sensor.hall_motion"
+    # An admin makes the change on another connection, so the event is the next message here.
+    assert _ok(await _call(env.admin, call({"presence_sensor": sensor}))) == {"revision": revision + 1}
+    msg = await env.reader.receive_json(timeout=RECV_TIMEOUT)
+    assert msg["id"] == sub_id
+    changed = next(c for c in msg["event"]["changes"] if c["type"] == "device")
+    assert changed["device"]["settings"]["presence_sensor"] == sensor
+
+    snap = _ok(await _call(env.admin, {"type": "home_kiosk/snapshot", "api_version": API}))
+    assert snapshot_settings(snap)["presence_sensor"] == sensor
+    assert env.store.get_device(device_id).settings["presence_sensor"] == sensor
+
+    for bad in ("sensor.x", "binary_sensor.Hall", "binary_sensor.", "binary_sensor.h\u0661ll", 1, None):
+        assert _err(await _call(env.admin, call({"presence_sensor": bad}))) == "invalid_format"
+    assert env.store.get_device(device_id).settings["presence_sensor"] == sensor
+    assert env.store.revision == revision + 1
+
+    # Clearing it stores "".
+    assert _ok(await _call(env.admin, call({"presence_sensor": ""}))) == {"revision": revision + 2}
+    assert env.store.get_device(device_id).settings["presence_sensor"] == ""
+
+
+async def test_tv_refuses_presence_sensor_ws(hass, env):
+    tv_id = new_id()
+    result = _ok(await _register(env.reader, tv_id, kind="tv"))
+    assert "presence_sensor" not in result["settings"]
+    revision = env.store.revision
+    resp = await _call(
+        env.reader,
+        {
+            "type": "home_kiosk/device_settings",
+            "api_version": API,
+            "device_id": tv_id,
+            "settings": {"presence_sensor": "binary_sensor.hall_motion"},
+        },
+    )
+    assert _err(resp) == "invalid_format"
+    assert env.store.revision == revision
+    assert "presence_sensor" not in env.store.get_device(tv_id).settings
+
+
 async def test_tv_device_settings_ws_accepts_new_keys(hass, env):
     tv_id = new_id()
     # The TV registers and changes settings as its own (non-writer) user.

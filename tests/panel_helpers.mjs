@@ -6,7 +6,7 @@ const panelPath = process.argv[2];
 const {
   nextOccurrence, daysUntil, countdownText, milestoneText, upcomingDates, relativeTime,
   displayNameError, shortDeviceId, deviceDetailRows, artCellState,
-  secondsUntilMidnight, announcementDuration, timeLeft,
+  secondsUntilMidnight, announcementDuration, timeLeft, presenceSensorOptions,
 } = await import(pathToFileURL(panelPath).href);
 
 const ymd = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()];
@@ -65,7 +65,6 @@ assert.equal(shortDeviceId(""), "");
 assert.equal(shortDeviceId(null), "");
 assert.equal(shortDeviceId(12345), "");
 
-console.log("panel helpers ok");
 
 // Device details rows.
 {
@@ -135,3 +134,30 @@ assert.equal(timeLeft(at(300), annNow), "5 min");
 assert.equal(timeLeft(at(7200), annNow), "2 h");
 assert.equal(timeLeft(at(3 * 86400), annNow), "3 days");
 assert.equal(timeLeft(at(86400), annNow), "1 day");
+
+// Presence sensor options: motion, occupancy and presence binary sensors only, None first, by friendly name.
+{
+  const states = {
+    "binary_sensor.b_hall": { attributes: { device_class: "motion", friendly_name: "Hall" } },
+    "binary_sensor.a_porch": { attributes: { device_class: "occupancy", friendly_name: "porch" } },
+    "binary_sensor.c_desk": { attributes: { device_class: "presence" } },
+    "binary_sensor.door": { attributes: { device_class: "door", friendly_name: "Door" } },
+    "binary_sensor.plain": { attributes: { friendly_name: "Plain" } },
+    "sensor.hall_motion": { attributes: { device_class: "motion", friendly_name: "Not binary" } },
+  };
+  assert.deepEqual(presenceSensorOptions(states, ""), [
+    { value: "", label: "None" },
+    { value: "binary_sensor.c_desk", label: "binary_sensor.c_desk" },
+    { value: "binary_sensor.b_hall", label: "Hall" },
+    { value: "binary_sensor.a_porch", label: "porch" },
+  ]);
+  // A saved id that is not listed stays as an extra option.
+  const kept = presenceSensorOptions(states, "binary_sensor.gone");
+  assert.deepEqual(kept[kept.length - 1], { value: "binary_sensor.gone", label: "binary_sensor.gone (not found)" });
+  assert.equal(kept.length, 5);
+  // A listed saved id is not duplicated; no states is just None.
+  assert.equal(presenceSensorOptions(states, "binary_sensor.b_hall").length, 4);
+  assert.deepEqual(presenceSensorOptions(undefined, ""), [{ value: "", label: "None" }]);
+}
+
+console.log("panel helpers ok");

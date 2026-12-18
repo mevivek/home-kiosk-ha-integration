@@ -130,6 +130,26 @@ export function displayNameError(value) {
   return "";
 }
 
+const PRESENCE_DEVICE_CLASSES = ["motion", "occupancy", "presence"];
+
+/**
+ * Options for the kiosk's presence sensor select: None first, then motion, occupancy and
+ * presence binary sensors sorted by friendly name. A saved id that is no longer listed stays
+ * as "<id> (not found)" so saving other settings never drops it silently.
+ */
+export function presenceSensorOptions(states, saved) {
+  const found = Object.entries(states || {})
+    .filter(([id, st]) => id.startsWith("binary_sensor.")
+      && st && st.attributes && PRESENCE_DEVICE_CLASSES.includes(st.attributes.device_class))
+    .map(([id, st]) => ({ value: id, label: (typeof st.attributes.friendly_name === "string" && st.attributes.friendly_name) || id }))
+    .sort((a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value));
+  const out = [{ value: "", label: "None" }, ...found];
+  if (typeof saved === "string" && saved && !found.some((o) => o.value === saved)) {
+    out.push({ value: saved, label: `${saved} (not found)` });
+  }
+  return out;
+}
+
 /** The last four characters of a device id (dashes removed, lowercase), to tell displays apart. */
 export function shortDeviceId(id) {
   if (typeof id !== "string") return "";
@@ -2757,6 +2777,13 @@ class HomeKioskPanel extends BaseElement {
       const voice = h("input", { type: "checkbox", class: "switch", role: "switch", checked: Boolean(settings.voice_enabled), dataset: fk("voice") });
       voice.addEventListener("change", () => save({ voice_enabled: voice.checked }));
 
+      const savedSensor = typeof settings.presence_sensor === "string" ? settings.presence_sensor : "";
+      const sensorSel = h("select", { "aria-label": "Presence sensor", dataset: fk("presence-sensor") },
+        ...presenceSensorOptions(this._hass && this._hass.states, savedSensor)
+          .map((o) => h("option", { value: o.value, text: o.label })));
+      sensorSel.value = savedSensor;
+      sensorSel.addEventListener("change", () => save({ presence_sensor: sensorSel.value }));
+
       body.append(
         h("div", { class: "field" },
           h("span", { class: "label", text: "Night hours" }),
@@ -2764,6 +2791,11 @@ class HomeKioskPanel extends BaseElement {
         ),
         h("div", { class: "field" }, h("span", { class: "label", text: "Mic button" }), corner),
         clockField,
+        h("div", { class: "field" },
+          h("span", { class: "label", text: "Presence sensor" }),
+          sensorSel,
+          h("p", { class: "hint", text: "Home Assistant sensor that tells this display someone is in the room. When it is reachable the kiosk uses it and never turns on its camera." }),
+        ),
         h("div", { class: "field" },
           h("label", { class: "switch-row" },
             h("span", { class: "label", text: "Voice assistant" }),
