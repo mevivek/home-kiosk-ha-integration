@@ -172,8 +172,11 @@ export function weatherEntityOptions(states, saved) {
   if (found.length === 1) suggested = found[0].value;
   else if (found.some((o) => o.value === PREFERRED_WEATHER_ENTITY)) suggested = PREFERRED_WEATHER_ENTITY;
   const options = [{ value: "", label: "No weather" }, ...found.map(({ value, label }) => ({ value, label }))];
+  // No states at all means Home Assistant has not reported yet: keep the saved id without
+  // calling it missing.
+  const loaded = Object.keys(states || {}).length > 0;
   if (typeof saved === "string" && saved && !found.some((o) => o.value === saved)) {
-    options.push({ value: saved, label: `${saved} (not found)` });
+    options.push({ value: saved, label: loaded ? `${saved} (not found)` : saved });
   }
   return { options, suggested };
 }
@@ -2857,7 +2860,8 @@ class HomeKioskPanel extends BaseElement {
         ...weatherOpts.map((o) => h("option", { value: o.value, text: o.label })));
       weatherSel.value = savedWeather;
       const note = h("span", { class: "note" });
-      const listedWeather = new Set(weatherOpts.filter((o) => !o.label.endsWith("(not found)")).map((o) => o.value));
+      const statesLoaded = Boolean(this._hass && this._hass.states && Object.keys(this._hass.states).length);
+      const listedWeather = new Set(weatherOpts.filter((o) => !statesLoaded || !o.label.endsWith("(not found)")).map((o) => o.value));
       const suggestedLabel = (weatherOpts.find((o) => o.value === suggested) || {}).label;
       const checkWeather = () => {
         const v = weatherSel.value;
