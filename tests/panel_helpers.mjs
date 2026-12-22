@@ -190,6 +190,8 @@ assert.equal(timeLeft(at(86400), annNow), "1 day");
   assert.equal(weatherEntityOptions(states, "weather.a_home").options.length, 4);
   // No states: just "No weather", no suggestion.
   assert.deepEqual(weatherEntityOptions(undefined, ""), { options: [{ value: "", label: "No weather" }], suggested: "" });
+  // Before Home Assistant reports any state, a saved id is kept without being called missing.
+  assert.deepEqual(weatherEntityOptions({}, "weather.home").options[1], { value: "weather.home", label: "weather.home" });
 }
 
 console.log("panel helpers ok");
