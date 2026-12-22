@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.5
 
 Fixes
 - Home Assistant no longer logs a "Detected blocking call to read_text ... inside the event loop" warning for `home_kiosk` at startup. The panel now takes its version (used to refresh the cached panel script) from the manifest Home Assistant already loaded instead of reading the file; it still falls back to `0.1.0`. Nothing else in the integration reads files in the event loop.
