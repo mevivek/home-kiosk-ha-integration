@@ -326,3 +326,14 @@ async def test_panel_version_falls_back_when_the_manifest_has_no_version(hass):
 
     with patch.object(panel, "async_get_integration", AsyncMock(return_value=SimpleNamespace(version=None))):
         assert await panel._integration_version(hass) == "0.1.0"
+
+
+def test_panel_tv_animations_switch_is_tv_only_and_uses_the_save_path():
+    source = PANEL_JS.read_text(encoding="utf-8")
+    assert "save({ animations: animations.checked })" in source
+    assert "settings.animations === true" in source
+    assert 'text: "Animations"' in source
+    assert "Off shows a still picture that updates once a minute." in source
+    kiosk_part, tv_part = source.split('} else if (d.kind === "tv") {', 1)
+    assert "animations" not in kiosk_part.split("if (isKiosk) {")[-1]
+    assert "animations" in tv_part.split("this._saveDeviceSetting")[0]

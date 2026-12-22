@@ -428,11 +428,18 @@ async def test_tv_device_settings_ws_accepts_new_keys(hass, env):
         "background_style": "MINIMAL",
         "weather_entity": "weather.garden",
         "clock_style": "GLASS",
+        "animations": False,
     }
+    # animations: a JSON boolean only; the reader's snapshot then carries it.
+    assert _ok(await _call(env.reader, call({"animations": True}))) == {"revision": revision + 2}
+    assert env.store.get_device(tv_id).settings["animations"] is True
+    for bad in (1, "true", None):
+        assert _err(await _call(env.reader, call({"animations": bad}))) == "invalid_format"
+    assert _ok(await _call(env.reader, call({"animations": False}))) == {"revision": revision + 3}
     assert _err(await _call(env.reader, call({"photo_interval": "H1"}))) == "invalid_format"
     assert _err(await _call(env.reader, call({"weather_entity": "light.x"}))) == "invalid_format"
     assert _err(await _call(env.reader, call({"background_style": "NIGHT"}))) == "invalid_format"
-    assert env.store.revision == revision + 1
+    assert env.store.revision == revision + 3
 
 
 @pytest.mark.parametrize("kind", ["kiosk", "tv"])

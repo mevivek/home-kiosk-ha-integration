@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+TV animations setting
+- TVs have a per-device `animations` setting, a JSON boolean, off by default, chosen with the new **Animations** switch in the TV's settings on the Displays tab. Off shows a still picture that updates once a minute; on adds movement. A TV paired before this reads `false` with no action needed, and an older TV app ignores the extra key. The TV app uses this value whenever it is paired and Home Assistant sends the key. It is a panel and WebSocket setting only (no entity), and kiosks refuse it. Additive, so `API_VERSION` stays `1`.
+
 ## 0.4.5
 
 Fixes

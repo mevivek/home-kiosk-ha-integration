@@ -43,6 +43,7 @@ from .const import (
     LEGACY_KIOSK_SETTINGS,
     MIC_CORNERS,
     NAME_MAX,
+    SETTING_ANIMATIONS,
     SETTING_BACKGROUND_STYLE,
     SETTING_CLOCK_STYLE,
     SETTING_PRESENCE_SENSOR,
@@ -407,6 +408,7 @@ _SETTINGS_SCHEMAS = {
             ),
             vol.Optional(SETTING_WEATHER_ENTITY): _weather_entity,
             vol.Optional(SETTING_CLOCK_STYLE): _one_of(CLOCK_STYLES, "invalid_clock_style"),
+            vol.Optional(SETTING_ANIMATIONS): _bool("invalid_animations"),
         }
     ),
 }

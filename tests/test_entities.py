@@ -238,6 +238,7 @@ async def test_tv_background_select_and_weather_text_entities(hass, setup):
         "background_style": "AURORA",
         "weather_entity": "weather.garden",
         "clock_style": "GLASS",
+        "animations": False,
     }
     # Each change pushed to subscribers (listeners) with the new settings.
     assert len(events) == 2

@@ -126,6 +126,7 @@ SETTING_BACKGROUND_STYLE: Final = "background_style"
 SETTING_WEATHER_ENTITY: Final = "weather_entity"
 SETTING_CLOCK_STYLE: Final = "clock_style"
 SETTING_PRESENCE_SENSOR: Final = "presence_sensor"
+SETTING_ANIMATIONS: Final = "animations"
 
 MIC_CORNERS: Final = ("LEFT", "RIGHT")
 # The Android BackgroundStyle enum names.
@@ -152,6 +153,8 @@ TV_DEFAULTS: Final = MappingProxyType({
     SETTING_BACKGROUND_STYLE: "ATMOSPHERIC",
     SETTING_WEATHER_ENTITY: "weather.home",
     SETTING_CLOCK_STYLE: "GLASS",
+    # A JSON boolean. Off: a still picture that updates once a minute. TV only.
+    SETTING_ANIMATIONS: False,
 })
 
 # WebSocket error codes (fixed; messages never echo input).

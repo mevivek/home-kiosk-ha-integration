@@ -388,6 +388,7 @@ async def test_device_default_names_unique(hass):
         "background_style": "ATMOSPHERIC",
         "weather_entity": "weather.home",
         "clock_style": "GLASS",
+        "animations": False,
     }
 
     # A freed name is reused.
@@ -807,6 +808,7 @@ async def test_load_drops_stored_photo_interval(hass, hass_storage):
         "background_style": "AURORA",
         "weather_entity": "weather.home",
         "clock_style": "GLASS",
+        "animations": False,
     }
     # The kiosk drops its stored photo interval too and keeps the defaults.
     assert dict(store.get_device(kiosk_id).settings) == dict(const.KIOSK_DEFAULTS)
@@ -1100,3 +1102,32 @@ async def test_damaged_saved_announcements_never_stop_loading(hass, hass_storage
     assert set(overview) == {good["id"], to_known["id"]}
     assert overview[to_known["id"]]["targets"] == [kiosk_id]
     assert overview[to_known["id"]]["dismissed_by"] == [kiosk_id]
+
+
+async def test_tv_paired_before_animations_gets_false_and_keeps_a_choice(hass, hass_storage):
+    old_tv, new_tv = new_id(), new_id()
+
+    def stored(device_id, settings):
+        return {
+            "device_id": device_id, "kind": "tv", "name": "TV", "settings": settings,
+            "last_seen": None, "app_version": None, "owner_user_id": None,
+        }
+
+    hass_storage[const.STORAGE_KEY] = {
+        "version": const.STORAGE_VERSION,
+        "key": const.STORAGE_KEY,
+        "data": {
+            "revision": 3,
+            "devices": [
+                stored(old_tv, {"background_style": "AURORA", "weather_entity": "weather.home", "clock_style": "GLASS"}),
+                stored(new_tv, {"animations": True}),
+            ],
+        },
+    }
+    store = await _store(hass)
+    assert store.get_device(old_tv).settings["animations"] is False
+    assert store.get_device(new_tv).settings["animations"] is True
+    # The snapshot a TV receives carries the key as a JSON boolean.
+    by_id = {d["device_id"]: d for d in store.snapshot()["devices"]}
+    assert by_id[old_tv]["settings"]["animations"] is False
+    assert by_id[new_tv]["settings"]["animations"] is True
