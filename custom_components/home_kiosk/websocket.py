@@ -9,7 +9,8 @@ This is the security boundary for the shared household data:
 - A paired TV may change one setting on its own record: `animations`, a real
   boolean. All TVs share one Home Assistant user, so `device_settings` for a TV
   also needs the refresh token minted for that device at pairing, and refuses
-  every other key from a non-admin. `if_unset` stores a first value only.
+  every other key from a non-admin (this command only: entity services,
+  `device_details` and `announcement_dismiss` still trust the shared user). `if_unset` stores a first value only.
 - The `register` result lists the server's optional `features` (for example
   `device_details`), so an app sends only what the server understands.
 - Shared data (`apply`, `publish_catalogue`) is written only by users in the
