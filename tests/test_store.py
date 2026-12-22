@@ -388,7 +388,6 @@ async def test_device_default_names_unique(hass):
         "background_style": "ATMOSPHERIC",
         "weather_entity": "weather.home",
         "clock_style": "GLASS",
-        "animations": False,
     }
 
     # A freed name is reused.
@@ -808,7 +807,6 @@ async def test_load_drops_stored_photo_interval(hass, hass_storage):
         "background_style": "AURORA",
         "weather_entity": "weather.home",
         "clock_style": "GLASS",
-        "animations": False,
     }
     # The kiosk drops its stored photo interval too and keeps the defaults.
     assert dict(store.get_device(kiosk_id).settings) == dict(const.KIOSK_DEFAULTS)
@@ -1104,7 +1102,7 @@ async def test_damaged_saved_announcements_never_stop_loading(hass, hass_storage
     assert overview[to_known["id"]]["dismissed_by"] == [kiosk_id]
 
 
-async def test_tv_paired_before_animations_gets_false_and_keeps_a_choice(hass, hass_storage):
+async def test_tv_paired_before_animations_has_no_value_and_keeps_a_choice(hass, hass_storage):
     old_tv, new_tv = new_id(), new_id()
 
     def stored(device_id, settings):
@@ -1125,9 +1123,21 @@ async def test_tv_paired_before_animations_gets_false_and_keeps_a_choice(hass, h
         },
     }
     store = await _store(hass)
-    assert store.get_device(old_tv).settings["animations"] is False
+    # An upgraded TV is left alone: nothing is sent for animations until one is stored.
+    assert "animations" not in store.get_device(old_tv).settings
     assert store.get_device(new_tv).settings["animations"] is True
-    # The snapshot a TV receives carries the key as a JSON boolean.
     by_id = {d["device_id"]: d for d in store.snapshot()["devices"]}
-    assert by_id[old_tv]["settings"]["animations"] is False
+    assert "animations" not in by_id[old_tv]["settings"]
     assert by_id[new_tv]["settings"]["animations"] is True
+
+
+async def test_set_device_settings_if_unset_skips_stored_keys(hass):
+    store = await _store(hass)
+    tv = (await store.async_register(new_id(), "tv", "1.0")).device_id
+    revision, applied = await store.async_set_device_settings_if_unset(tv, {"animations": True})
+    assert applied is True and store.get_device(tv).settings["animations"] is True
+    revision2, applied2 = await store.async_set_device_settings_if_unset(tv, {"animations": False})
+    assert (revision2, applied2) == (revision, False)
+    assert store.get_device(tv).settings["animations"] is True
+    with pytest.raises(vol.Invalid):
+        await store.async_set_device_settings_if_unset(tv, {"animations": 1})

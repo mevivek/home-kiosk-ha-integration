@@ -59,7 +59,14 @@ FEATURE_DEVICE_DETAILS: Final = "device_details"
 FEATURE_ART_KINDS: Final = "art_kinds"
 # Announcements: snapshot/subscribe take `device_id` and carry `announcements`.
 FEATURE_ANNOUNCEMENTS: Final = "announcements"
-SERVER_FEATURES: Final = (FEATURE_DEVICE_DETAILS, FEATURE_ART_KINDS, FEATURE_ANNOUNCEMENTS)
+# A TV may write its own `animations` setting (see ws device_settings).
+FEATURE_ANIMATIONS: Final = "animations"
+SERVER_FEATURES: Final = (
+    FEATURE_DEVICE_DETAILS,
+    FEATURE_ART_KINDS,
+    FEATURE_ANNOUNCEMENTS,
+    FEATURE_ANIMATIONS,
+)
 
 # Announcements: short messages from Home Assistant to displays.
 ANNOUNCE_TEXT_MAX: Final = 200
@@ -153,9 +160,10 @@ TV_DEFAULTS: Final = MappingProxyType({
     SETTING_BACKGROUND_STYLE: "ATMOSPHERIC",
     SETTING_WEATHER_ENTITY: "weather.home",
     SETTING_CLOCK_STYLE: "GLASS",
-    # A JSON boolean. Off: a still picture that updates once a minute. TV only.
-    SETTING_ANIMATIONS: False,
 })
+# Settings with no default: absent until a value is stored (animations, TV only). The
+# TV tells "never set" from "off"; the panel shows Off until then.
+TV_SELF_SETTINGS: Final = frozenset({SETTING_ANIMATIONS})
 
 # WebSocket error codes (fixed; messages never echo input).
 ERR_API_VERSION_MISMATCH: Final = "api_version_mismatch"

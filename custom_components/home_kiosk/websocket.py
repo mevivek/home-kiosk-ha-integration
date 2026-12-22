@@ -6,6 +6,10 @@ This is the security boundary for the shared household data:
 - A device id is bound to the first user that registers it. Only that user
   may register it again, change its settings or report its details
   (`device_details`); admins may do the last two for any device.
+- A paired TV may change one setting on its own record: `animations`, a real
+  boolean. All TVs share one Home Assistant user, so `device_settings` for a TV
+  also needs the refresh token minted for that device at pairing, and refuses
+  every other key from a non-admin. `if_unset` stores a first value only.
 - The `register` result lists the server's optional `features` (for example
   `device_details`), so an app sends only what the server understands.
 - Shared data (`apply`, `publish_catalogue`) is written only by users in the
@@ -52,6 +56,7 @@ from .const import (
     CONF_TV_USER_ID,
     CONF_WRITER_USER_IDS,
     DEVICE_DETAIL_TEXT_KEYS,
+    DEVICE_KIND_TV,
     DEVICE_NAME_MAX,
     DOMAIN,
     EPOCH_MAX,
@@ -72,6 +77,7 @@ from .const import (
     MAX_SUBSCRIPTIONS_PER_CONNECTION,
     MAX_WRITERS,
     SERVER_FEATURES,
+    TV_SELF_SETTINGS,
 )
 from .models import validate_uuid4
 from .pairing import DATA_PAIRING, PairingError, PairingManager
@@ -128,6 +134,13 @@ def _int_min(minimum: int) -> Callable[[Any], int]:
         return value
 
     return check
+
+
+def _strict_bool(value: Any) -> bool:
+    """A real bool, never 0/1 or a string."""
+    if not isinstance(value, bool):
+        raise vol.Invalid("not_a_bool")
+    return value
 
 
 def _str_max(max_len: int) -> Callable[[Any], str]:
@@ -340,10 +353,18 @@ async def ws_register(hass, connection, msg_id, data, entry, store) -> None:
     {
         vol.Required("device_id"): _str_max(_ID_MAX),
         vol.Required("settings"): _dict_max(MAX_SETTINGS_KEYS),
+        vol.Optional("if_unset", default=False): _strict_bool,
     },
 )
 async def ws_device_settings(hass, connection, msg_id, data, entry, store) -> None:
-    """Change a device's own settings: its bound user, or an admin."""
+    """Change a device's own settings: its bound user, or an admin.
+
+    A TV is narrower. All TVs share one Home Assistant user, so the binding
+    cannot tell them apart; a non-admin caller on a TV device must hold the
+    refresh token minted for that device at pairing, and may only set the keys
+    in TV_SELF_SETTINGS (animations, a real boolean). `if_unset` stores a key
+    only when it has no stored value yet and answers `applied`.
+    """
     device_id = validate_uuid4(data["device_id"])
     device = store.get_device(device_id)
     if device is None:
@@ -351,6 +372,18 @@ async def ws_device_settings(hass, connection, msg_id, data, entry, store) -> No
     user = connection.user
     if not user.is_admin and (device.owner_user_id is None or device.owner_user_id != user.id):
         raise _Refused(ERR_UNAUTHORIZED)
+    if device.kind == DEVICE_KIND_TV and not user.is_admin:
+        token_id = connection.refresh_token_id
+        if token_id is None or token_id != store.paired_token_id(device_id):
+            raise _Refused(ERR_UNAUTHORIZED)
+        if not data["settings"] or not set(data["settings"]) <= TV_SELF_SETTINGS:
+            raise _Refused(ERR_INVALID_FORMAT)
+    if data["if_unset"]:
+        revision, applied = await store.async_set_device_settings_if_unset(
+            device_id, data["settings"]
+        )
+        connection.send_result(msg_id, {"revision": revision, "applied": applied})
+        return
     revision = await store.async_set_device_settings(device_id, data["settings"])
     connection.send_result(msg_id, {"revision": revision})
 

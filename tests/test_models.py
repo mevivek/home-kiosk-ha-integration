@@ -68,7 +68,6 @@ def test_settings_defaults_and_rejects():
         "background_style": "ATMOSPHERIC",
         "weather_entity": "weather.home",
         "clock_style": "GLASS",
-        "animations": False,
     }
 
     for bad in (
@@ -105,7 +104,6 @@ def test_tv_settings_defaults():
         "background_style": "ATMOSPHERIC",
         "weather_entity": "weather.home",
         "clock_style": "GLASS",
-        "animations": False,
     }
     assert models.default_settings("tv") == dict(const.TV_DEFAULTS)
     for style in const.BACKGROUND_STYLES:
@@ -210,7 +208,7 @@ def test_tv_weather_entity_validation():
 def test_normalize_settings_drops_unknown_and_fills_defaults():
     assert models.normalize_settings(
         "tv", {"photo_interval": "H1", "background_style": "MINIMAL"}
-    ) == {"background_style": "MINIMAL", "weather_entity": "weather.home", "clock_style": "GLASS", "animations": False}
+    ) == {"background_style": "MINIMAL", "weather_entity": "weather.home", "clock_style": "GLASS"}
     assert models.normalize_settings("tv", {}) == dict(const.TV_DEFAULTS)
     kiosk = models.normalize_settings("kiosk", {"mic_corner": "LEFT", "bogus": 1})
     assert kiosk == {**const.KIOSK_DEFAULTS, "mic_corner": "LEFT"}
@@ -353,11 +351,12 @@ def test_announcement_targets_and_duration():
             models.validate_announce_duration(bad)
 
 
-def test_tv_animations_setting_default_validation_and_upgrade():
+def test_tv_animations_setting_has_no_default_and_is_boolean_only():
     assert const.SETTING_ANIMATIONS == "animations"
-    # Off by default, TV only.
-    assert models.default_settings("tv")["animations"] is False
+    # No default: absent until a value is stored, TV only (the TV tells "never set" from "off").
+    assert "animations" not in models.default_settings("tv")
     assert "animations" not in models.default_settings("kiosk")
+    assert "animations" in const.TV_SELF_SETTINGS
     # Booleans only: never 0/1, strings or null.
     for good in (True, False):
         assert models.validate_settings("tv", {"animations": good}) == {"animations": good}
@@ -368,8 +367,10 @@ def test_tv_animations_setting_default_validation_and_upgrade():
     # Not a kiosk setting.
     with pytest.raises(vol.Invalid):
         models.validate_settings("kiosk", {"animations": True})
-    # A TV stored before the setting existed gains False on load; a stored choice is kept.
+    # A TV stored before the setting existed stays without it (no value is made up); a stored
+    # choice, either way, is kept.
     old = {"background_style": "AURORA", "weather_entity": "weather.home", "clock_style": "GLASS"}
-    assert models.normalize_settings("tv", old)["animations"] is False
+    assert "animations" not in models.normalize_settings("tv", old)
     assert models.normalize_settings("tv", {**old, "animations": True})["animations"] is True
+    assert models.normalize_settings("tv", {"animations": False})["animations"] is False
     assert "animations" not in models.normalize_settings("kiosk", {"animations": True})

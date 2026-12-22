@@ -3,7 +3,9 @@
 ## Unreleased
 
 TV animations setting
-- TVs have a per-device `animations` setting, a JSON boolean, off by default, chosen with the new **Animations** switch in the TV's settings on the Displays tab. Off shows a still picture that updates once a minute; on adds movement. A TV paired before this reads `false` with no action needed, and an older TV app ignores the extra key. The TV app uses this value whenever it is paired and Home Assistant sends the key. It is a panel and WebSocket setting only (no entity), and kiosks refuse it. Additive, so `API_VERSION` stays `1`.
+- TVs have a per-device `animations` setting, a JSON boolean, shared by the panel and the TV: the **Animations** switch in the TV's settings on the Displays tab and the switch on the TV's own setup screen show and change the same value. Off shows a still picture that updates once a minute; on adds movement. It has no default: until a value is stored the key is not sent (the TV reports its own value once, using `if_unset`) and the panel shows Off. No entity.
+- New `home_kiosk/device_settings` option `if_unset: true`: a key that already has a stored value is skipped and the result is `{revision, applied}`. The `register` result `features` lists `animations`. Additive, so `API_VERSION` stays `1`.
+- Security: a TV can now write only `animations`, and only to its own record. All TVs share one Home Assistant user, so a non-admin caller on a TV device must hold the refresh token minted for that device at pairing; any other key, another TV's record or a non-boolean is refused. Before this, a TV's token could change any setting of any TV. A TV not paired through the pairing code has no such token and can no longer write settings.
 
 ## 0.4.5
 
