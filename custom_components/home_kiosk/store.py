@@ -566,6 +566,21 @@ class KioskStore:
         self._devices[device_id] = updated
         return self._commit([{"type": "device", "device": updated.as_dict()}])
 
+    async def async_set_device_settings_if_unset(
+        self, device_id: str, partial: dict
+    ) -> tuple[int, bool]:
+        """Like async_set_device_settings, but a key that already has a stored value is skipped.
+
+        Returns (revision, applied): applied is False when nothing was written
+        because every key was already stored. Bad keys or values raise vol.Invalid.
+        """
+        device = self._device(device_id)
+        clean = validate_settings(device.kind, partial)
+        fresh = {k: v for k, v in clean.items() if k not in device.settings}
+        if not fresh:
+            return self._revision, False
+        return await self.async_set_device_settings(device_id, fresh), True
+
     async def async_set_device_details(self, device_id: str, details: dict) -> int:
         """Record what a display reports about itself (manufacturer, model, os, os_api).
 

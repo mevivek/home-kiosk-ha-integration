@@ -109,7 +109,7 @@ async def test_register_and_snapshot_roundtrip(hass, env):
         "device_id": device_id,
         "name": "Kiosk",
         "settings": dict(const.KIOSK_DEFAULTS),
-        "features": ["device_details", "art_kinds", "announcements"],
+        "features": ["device_details", "art_kinds", "announcements", "animations"],
     }
 
     live, gone = new_id(), new_id()
@@ -389,23 +389,23 @@ async def test_tv_refuses_presence_sensor_ws(hass, env):
     result = _ok(await _register(env.reader, tv_id, kind="tv"))
     assert "presence_sensor" not in result["settings"]
     revision = env.store.revision
-    resp = await _call(
-        env.reader,
-        {
-            "type": "home_kiosk/device_settings",
-            "api_version": API,
-            "device_id": tv_id,
-            "settings": {"presence_sensor": "binary_sensor.hall_motion"},
-        },
-    )
-    assert _err(resp) == "invalid_format"
+    msg = {
+        "type": "home_kiosk/device_settings",
+        "api_version": API,
+        "device_id": tv_id,
+        "settings": {"presence_sensor": "binary_sensor.hall_motion"},
+    }
+    # The TV's own user cannot write other keys at all; an admin is refused the key by the schema.
+    assert _err(await _call(env.reader, msg)) == "unauthorized"
+    assert _err(await _call(env.admin, msg)) == "invalid_format"
     assert env.store.revision == revision
     assert "presence_sensor" not in env.store.get_device(tv_id).settings
 
 
 async def test_tv_device_settings_ws_accepts_new_keys(hass, env):
     tv_id = new_id()
-    # The TV registers and changes settings as its own (non-writer) user.
+    # The TV registers as its own (non-writer) user; an admin changes its settings (the TV
+    # user itself may only set `animations`, see the tests below).
     _ok(await _register(env.reader, tv_id, kind="tv"))
     revision = env.store.revision
 
@@ -419,7 +419,7 @@ async def test_tv_device_settings_ws_accepts_new_keys(hass, env):
 
     result = _ok(
         await _call(
-            env.reader,
+            env.admin,
             call({"background_style": "MINIMAL", "weather_entity": "weather.garden"}),
         )
     )
@@ -429,9 +429,9 @@ async def test_tv_device_settings_ws_accepts_new_keys(hass, env):
         "weather_entity": "weather.garden",
         "clock_style": "GLASS",
     }
-    assert _err(await _call(env.reader, call({"photo_interval": "H1"}))) == "invalid_format"
-    assert _err(await _call(env.reader, call({"weather_entity": "light.x"}))) == "invalid_format"
-    assert _err(await _call(env.reader, call({"background_style": "NIGHT"}))) == "invalid_format"
+    assert _err(await _call(env.admin, call({"photo_interval": "H1"}))) == "invalid_format"
+    assert _err(await _call(env.admin, call({"weather_entity": "light.x"}))) == "invalid_format"
+    assert _err(await _call(env.admin, call({"background_style": "NIGHT"}))) == "invalid_format"
     assert env.store.revision == revision + 1
 
 
@@ -440,6 +440,8 @@ async def test_clock_style_ws_round_trip(hass, env, kind):
     device_id = new_id()
     _ok(await _register(env.reader, device_id, kind=kind))
     revision = env.store.revision
+    # A TV's own user may only set animations; its clock style is changed from the panel (admin).
+    actor = env.reader if kind == "kiosk" else env.admin
 
     def call(settings):
         return {
@@ -455,12 +457,12 @@ async def test_clock_style_ws_round_trip(hass, env, kind):
     snap = _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API}))
     assert snapshot_settings(snap)["clock_style"] == "GLASS"
 
-    assert _ok(await _call(env.reader, call({"clock_style": "LUMINOUS"}))) == {"revision": revision + 1}
+    assert _ok(await _call(actor, call({"clock_style": "LUMINOUS"}))) == {"revision": revision + 1}
     snap = _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API}))
     assert snapshot_settings(snap)["clock_style"] == "LUMINOUS"
 
     for bad in ("luminous", "NEON", 1):
-        assert _err(await _call(env.reader, call({"clock_style": bad}))) == "invalid_format"
+        assert _err(await _call(actor, call({"clock_style": bad}))) == "invalid_format"
     assert env.store.get_device(device_id).settings["clock_style"] == "LUMINOUS"
     assert env.store.revision == revision + 1
 
@@ -1199,3 +1201,110 @@ async def test_subscription_stops_announcements_for_a_removed_display(hass, env)
     )
     nxt = await env.reader.receive_json(timeout=RECV_TIMEOUT)
     assert "changes" in nxt["event"]
+
+
+def _animations_call(tv_id, settings, **extra):
+    return {
+        "type": "home_kiosk/device_settings",
+        "api_version": API,
+        "device_id": tv_id,
+        "settings": settings,
+        **extra,
+    }
+
+
+async def _tv_client(hass, hass_ws_client, user, store, tv_id):
+    """A client whose refresh token is the one stored for this TV at pairing."""
+    refresh = await hass.auth.async_create_refresh_token(user, CLIENT_ID)
+    store.set_paired_token(tv_id, refresh.id)
+    return await hass_ws_client(hass, hass.auth.async_create_access_token(refresh))
+
+
+async def test_register_lists_the_animations_feature(hass, env):
+    result = _ok(await _register(env.reader, new_id(), kind="tv"))
+    assert "animations" in result["features"]
+    # Never stored: the key is absent, so the TV can tell "never set" from "off".
+    assert "animations" not in result["settings"]
+
+
+async def test_paired_tv_sets_only_its_own_animations(hass, hass_ws_client, env):
+    tv_id, other_tv = new_id(), new_id()
+    _ok(await _register(env.reader, tv_id, kind="tv"))
+    _ok(await _register(env.reader, other_tv, kind="tv"))
+    tv = await _tv_client(hass, hass_ws_client, env.reader_user, env.store, tv_id)
+    revision = env.store.revision
+
+    for value in (True, False):
+        before = env.store.revision
+        assert _ok(await _call(tv, _animations_call(tv_id, {"animations": value}))) == {"revision": before + 1}
+        assert env.store.get_device(tv_id).settings["animations"] is value
+    # Another TV's record (the same shared TV user owns it) is refused, and nothing changes there.
+    assert _err(await _call(tv, _animations_call(other_tv, {"animations": True}))) == "unauthorized"
+    assert "animations" not in env.store.get_device(other_tv).settings
+    # No other key, mixed or empty, and no non-boolean.
+    for settings in (
+        {"weather_entity": "weather.garden"},
+        {"background_style": "AURORA"},
+        {"clock_style": "LUMINOUS"},
+        {"animations": True, "clock_style": "LUMINOUS"},
+        {},
+    ):
+        assert _err(await _call(tv, _animations_call(tv_id, settings))) == "invalid_format"
+    for bad in (1, 0, "true", None, [], {}):
+        assert _err(await _call(tv, _animations_call(tv_id, {"animations": bad}))) == "invalid_format"
+    assert env.store.get_device(tv_id).settings["weather_entity"] == "weather.home"
+    assert env.store.get_device(tv_id).settings["animations"] is False
+
+
+async def test_unpaired_tv_user_and_a_kiosk_cannot_use_the_animations_write(hass, env):
+    tv_id, kiosk_id = new_id(), new_id()
+    _ok(await _register(env.reader, tv_id, kind="tv"))
+    _ok(await _register(env.reader, kiosk_id, kind="kiosk"))
+    # The TV's user owns the record, but this connection's token was not minted for it.
+    assert _err(await _call(env.reader, _animations_call(tv_id, {"animations": True}))) == "unauthorized"
+    assert "animations" not in env.store.get_device(tv_id).settings
+    # The refusal is an ordinary error: the same connection still reads afterwards.
+    assert _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API}))
+    # A kiosk has no such setting, for its own user or an admin.
+    assert _err(await _call(env.reader, _animations_call(kiosk_id, {"animations": True}))) == "invalid_format"
+    assert _err(await _call(env.admin, _animations_call(kiosk_id, {"animations": True}))) == "invalid_format"
+    # Someone else's user never reaches the record at all.
+    assert _err(await _call(env.other, _animations_call(tv_id, {"animations": True}))) == "unauthorized"
+    # An admin may set it (the panel's switch).
+    assert _ok(await _call(env.admin, _animations_call(tv_id, {"animations": True})))
+    assert env.store.get_device(tv_id).settings["animations"] is True
+
+
+async def test_tv_hand_over_stores_once_and_the_stored_value_wins(hass, hass_ws_client, env):
+    tv_id = new_id()
+    _ok(await _register(env.reader, tv_id, kind="tv"))
+    tv = await _tv_client(hass, hass_ws_client, env.reader_user, env.store, tv_id)
+
+    first = _ok(await _call(tv, _animations_call(tv_id, {"animations": True}, if_unset=True)))
+    assert first["applied"] is True
+    assert env.store.get_device(tv_id).settings["animations"] is True
+    revision = env.store.revision
+    # The panel set Off in between: the TV's later first-value write is skipped, not an error.
+    _ok(await _call(env.admin, _animations_call(tv_id, {"animations": False})))
+    skipped = _ok(await _call(tv, _animations_call(tv_id, {"animations": True}, if_unset=True)))
+    assert skipped == {"revision": revision + 1, "applied": False}
+    assert env.store.get_device(tv_id).settings["animations"] is False
+    # The marker must be a real boolean, and without it the answer keeps its old shape.
+    assert _err(await _call(tv, _animations_call(tv_id, {"animations": True}, if_unset="yes"))) == "invalid_format"
+    assert "applied" not in _ok(await _call(tv, _animations_call(tv_id, {"animations": True})))
+
+
+async def test_animations_change_reaches_every_subscriber_including_the_writer(hass, hass_ws_client, env):
+    tv_id = new_id()
+    _ok(await _register(env.reader, tv_id, kind="tv"))
+    tv = await _tv_client(hass, hass_ws_client, env.reader_user, env.store, tv_id)
+    await tv.send_json_auto_id(
+        {"type": "home_kiosk/subscribe", "api_version": API, "after_revision": env.store.revision, "epoch": env.store.epoch}
+    )
+    assert (await tv.receive_json(timeout=RECV_TIMEOUT))["success"]
+    await tv.receive_json(timeout=RECV_TIMEOUT)  # replay
+    # The panel (admin) changes it; the TV hears it.
+    _ok(await _call(env.admin, _animations_call(tv_id, {"animations": True})))
+    event = await tv.receive_json(timeout=RECV_TIMEOUT)
+    device = next(c["device"] for c in event["event"]["changes"] if c["type"] == "device")
+    assert device["settings"]["animations"] is True

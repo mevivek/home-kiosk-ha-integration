@@ -349,3 +349,28 @@ def test_announcement_targets_and_duration():
     for bad in (0, -5, 30 * 86400 + 1, True, 1.5, "60"):
         with pytest.raises(vol.Invalid):
             models.validate_announce_duration(bad)
+
+
+def test_tv_animations_setting_has_no_default_and_is_boolean_only():
+    assert const.SETTING_ANIMATIONS == "animations"
+    # No default: absent until a value is stored, TV only (the TV tells "never set" from "off").
+    assert "animations" not in models.default_settings("tv")
+    assert "animations" not in models.default_settings("kiosk")
+    assert "animations" in const.TV_SELF_SETTINGS
+    # Booleans only: never 0/1, strings or null.
+    for good in (True, False):
+        assert models.validate_settings("tv", {"animations": good}) == {"animations": good}
+    for bad in (0, 1, "true", "false", "", None, [], {}):
+        with pytest.raises(vol.Invalid) as err:
+            models.validate_settings("tv", {"animations": bad})
+        assert "invalid_animations" in str(err.value)
+    # Not a kiosk setting.
+    with pytest.raises(vol.Invalid):
+        models.validate_settings("kiosk", {"animations": True})
+    # A TV stored before the setting existed stays without it (no value is made up); a stored
+    # choice, either way, is kept.
+    old = {"background_style": "AURORA", "weather_entity": "weather.home", "clock_style": "GLASS"}
+    assert "animations" not in models.normalize_settings("tv", old)
+    assert models.normalize_settings("tv", {**old, "animations": True})["animations"] is True
+    assert models.normalize_settings("tv", {"animations": False})["animations"] is False
+    assert "animations" not in models.normalize_settings("kiosk", {"animations": True})

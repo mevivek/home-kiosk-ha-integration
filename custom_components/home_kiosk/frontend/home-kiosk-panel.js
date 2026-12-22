@@ -38,6 +38,9 @@ const CLOCK_STYLES = [
 /** Under the Clock choice: what the two styles are, and that the choice always shows. */
 const CLOCK_HINT = "Glass is frosted glass that refracts the sky behind the time. Luminous is lit serif text with a soft sky-tinted glow. The style you choose shows all day and night, dimmed at night; a tap never changes it.";
 
+/** Under the TV Animations switch. */
+const ANIMATIONS_HINT = "Off shows a still picture that updates once a minute. On adds movement, which can look slow on some TVs.";
+
 const PAIR_POLL_MS = 3000;
 const ANN_POLL_MS = 30000;
 const ANN_TEXT_MAX = 200;
@@ -2883,10 +2886,20 @@ class HomeKioskPanel extends BaseElement {
         checkWeather();
         save({ weather_entity: weatherSel.value });
       });
+      // A JSON boolean; a TV stored before the setting existed reads as off.
+      const animations = h("input", { type: "checkbox", class: "switch", role: "switch", checked: settings.animations === true, dataset: fk("animations") });
+      animations.addEventListener("change", () => save({ animations: animations.checked }));
       body.append(
         styleGroup,
         clockField,
         h("label", { class: "field" }, h("span", { class: "label", text: "Weather" }), weatherSel, note),
+        h("div", { class: "field" },
+          h("label", { class: "switch-row" },
+            h("span", { class: "label", text: "Animations" }),
+            animations,
+          ),
+          h("p", { class: "hint", text: ANIMATIONS_HINT }),
+        ),
       );
     }
 
