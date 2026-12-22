@@ -1263,6 +1263,8 @@ async def test_unpaired_tv_user_and_a_kiosk_cannot_use_the_animations_write(hass
     # The TV's user owns the record, but this connection's token was not minted for it.
     assert _err(await _call(env.reader, _animations_call(tv_id, {"animations": True}))) == "unauthorized"
     assert "animations" not in env.store.get_device(tv_id).settings
+    # The refusal is an ordinary error: the same connection still reads afterwards.
+    assert _ok(await _call(env.reader, {"type": "home_kiosk/snapshot", "api_version": API}))
     # A kiosk has no such setting, for its own user or an admin.
     assert _err(await _call(env.reader, _animations_call(kiosk_id, {"animations": True}))) == "invalid_format"
     assert _err(await _call(env.admin, _animations_call(kiosk_id, {"animations": True}))) == "invalid_format"
