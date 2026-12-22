@@ -316,3 +316,13 @@ async def test_panel_version_falls_back_when_the_integration_is_not_found(hass):
 
     with patch.object(panel, "async_get_integration", side_effect=IntegrationNotFound(DOMAIN)):
         assert await panel._integration_version(hass) == "0.1.0"
+
+
+async def test_panel_version_falls_back_when_the_manifest_has_no_version(hass):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from custom_components.home_kiosk import panel
+
+    with patch.object(panel, "async_get_integration", AsyncMock(return_value=SimpleNamespace(version=None))):
+        assert await panel._integration_version(hass) == "0.1.0"
