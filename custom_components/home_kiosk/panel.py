@@ -2,26 +2,30 @@
 
 from __future__ import annotations
 
-import json
+import logging
 from pathlib import Path
 
 from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
+from homeassistant.loader import IntegrationNotFound, async_get_integration
 
 from .const import DOMAIN, PANEL_COMPONENT, PANEL_STATIC_URL, PANEL_URL_PATH
 
 _PANEL_JS = Path(__file__).parent / "frontend" / "home-kiosk-panel.js"
-_MANIFEST = Path(__file__).parent / "manifest.json"
+_LOGGER = logging.getLogger(__name__)
+_FALLBACK_VERSION = "0.1.0"
 _STATIC_REGISTERED_KEY = f"{DOMAIN}_static_registered"
 
 
-def _integration_version() -> str:
+async def _integration_version(hass: HomeAssistant) -> str:
+    """The version Home Assistant already loaded from the manifest (no file read here)."""
     try:
-        data = json.loads(_MANIFEST.read_text(encoding="utf-8"))
-        return str(data.get("version") or "0.1.0")
-    except (OSError, ValueError):
-        return "0.1.0"
+        integration = await async_get_integration(hass, DOMAIN)
+    except IntegrationNotFound:
+        _LOGGER.debug("Integration %s not found; using the fallback panel version", DOMAIN)
+        return _FALLBACK_VERSION
+    return str(integration.version or _FALLBACK_VERSION)
 
 
 async def async_register_panel(hass: HomeAssistant) -> None:
@@ -32,7 +36,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         )
         hass.data[_STATIC_REGISTERED_KEY] = True
 
-    version = _integration_version()
+    version = await _integration_version(hass)
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_URL_PATH,

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import builtins
+import json
 from pathlib import Path
 import re
+from unittest.mock import patch
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -266,3 +270,49 @@ def test_panel_tv_weather_is_a_picker_not_a_typed_box():
     assert "datalist" not in source
     assert "weatherIn" not in source
     assert 'placeholder: "weather.home"' not in source
+
+
+def _in_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+async def test_panel_registration_never_reads_the_manifest_in_the_event_loop(hass):
+    """Reading manifest.json inside the loop makes Home Assistant log a blocking-call warning."""
+    manifest = Path(__file__).resolve().parent.parent / "custom_components" / DOMAIN / "manifest.json"
+    version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
+    loop_reads: list[str] = []
+    real_read_text = Path.read_text
+    real_open = builtins.open
+
+    def spy_read_text(self, *args, **kwargs):
+        if self.name == "manifest.json" and _in_event_loop():
+            loop_reads.append(str(self))
+        return real_read_text(self, *args, **kwargs)
+
+    def spy_open(file, *args, **kwargs):
+        if Path(str(file)).name == "manifest.json" and _in_event_loop():
+            loop_reads.append(str(file))
+        return real_open(file, *args, **kwargs)
+
+    entry = MockConfigEntry(domain=DOMAIN, options={"writer_user_ids": []})
+    entry.add_to_hass(hass)
+    with patch.object(Path, "read_text", spy_read_text), patch("builtins.open", spy_open):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert loop_reads == []
+    module_url = hass.data["frontend_panels"][PANEL_URL_PATH].config["_panel_custom"]["module_url"]
+    assert module_url == f"{PANEL_STATIC_URL}?v={version}"
+
+
+async def test_panel_version_falls_back_when_the_integration_is_not_found(hass):
+    from homeassistant.loader import IntegrationNotFound
+
+    from custom_components.home_kiosk import panel
+
+    with patch.object(panel, "async_get_integration", side_effect=IntegrationNotFound(DOMAIN)):
+        assert await panel._integration_version(hass) == "0.1.0"
