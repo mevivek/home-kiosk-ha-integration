@@ -596,10 +596,11 @@ class KioskStore:
     @callback
     def forget_device(self, device_id: str) -> int:
         """Forget a device and revoke its paired TV token, if any (sync form)."""
-        self._device(device_id)
+        kind = self._device(device_id).kind
         del self._devices[device_id]
         self.revoke_paired_token(device_id)
-        _LOGGER.debug("Removed device %s", device_id)
+        # No device id: a paired device's id came with a pairing secret.
+        _LOGGER.debug("Removed a %s device", kind)
         revision = self._commit([{"type": "device_removed", "device_id": device_id}])
         self.announcements.device_removed(device_id)
         return revision
@@ -634,14 +635,16 @@ class KioskStore:
         _LOGGER.debug("Revoked a paired TV token")
         return True
 
-    async def async_add_paired_device(self, device_id: str, name: str, user_id: str) -> Device:
-        """Create or update a paired TV, named and bound to the TV user.
+    async def async_add_paired_device(
+        self, device_id: str, name: str, user_id: str, kind: str = DEVICE_KIND_TV
+    ) -> Device:
+        """Create or update a paired display of `kind`, named and bound to `user_id`.
 
         Raises vol.Invalid for a bad id or name, KioskStoreError
-        `device_kind_mismatch` when the id is a kiosk and `too_many_devices`
-        when a new device would pass the limit.
+        `device_kind_mismatch` when the id is a display of another kind and
+        `too_many_devices` when a new device would pass the limit.
         """
-        self.check_paired_device(device_id)
+        self.check_paired_device(device_id, kind)
         name = validate_device_name(name)
         now = self._now()
         existing = self._devices.get(device_id)
@@ -650,27 +653,29 @@ class KioskStore:
         else:
             device = Device(
                 device_id=device_id,
-                kind=DEVICE_KIND_TV,
+                kind=kind,
                 name=name,
-                settings=default_settings(DEVICE_KIND_TV),
+                settings=default_settings(kind),
                 last_seen=now,
                 app_version=None,
                 owner_user_id=user_id,
                 registered_at=now,
             )
-            _LOGGER.debug("Paired new tv device %s", device_id)
+            # No device id: a paired device's id came with a pairing secret.
+            _LOGGER.debug("Paired new %s device", kind)
         self._devices[device_id] = device
         self._commit([{"type": "device", "device": device.as_dict()}])
         return device
 
-    def check_paired_device(self, device_id: str) -> None:
-        """Raise unless `device_id` could be added or updated as a paired TV."""
+    def check_paired_device(self, device_id: str, kind: str = DEVICE_KIND_TV) -> None:
+        """Raise unless `device_id` could be added or updated as a paired `kind`."""
         validate_uuid4(device_id)
+        validate_device_kind(kind)
         existing = self._devices.get(device_id)
         if existing is None:
             if len(self._devices) >= MAX_DEVICES:
                 raise KioskStoreError("too_many_devices")
-        elif existing.kind != DEVICE_KIND_TV:
+        elif existing.kind != kind:
             raise KioskStoreError("device_kind_mismatch")
 
     # ------------------------------------------------------------------ tombstones

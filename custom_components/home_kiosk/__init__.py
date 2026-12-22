@@ -14,7 +14,15 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 
-from .const import CONF_TV_USER_ID, DEVICE_KIND_KIOSK, DOMAIN, PLATFORMS, TV_USER_NAME
+from .const import (
+    CONF_KIOSK_USER_ID,
+    CONF_TV_USER_ID,
+    DEVICE_KIND_KIOSK,
+    DOMAIN,
+    KIOSK_USER_NAME,
+    PLATFORMS,
+    TV_USER_NAME,
+)
 from .http import async_register_pair_view
 from .pairing import DATA_PAIRING, PairingManager
 from .panel import async_register_panel, async_unregister_panel
@@ -83,8 +91,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """End subscriptions and pairings, stop the purge timer, flush any pending save, drop the store.
 
-    Open pairings are cancelled and every uncollected TV token is revoked
-    before the store's last save. Collected TV tokens keep working.
+    Open pairings and invites are cancelled, and every uncollected TV token
+    and unconfirmed redeemed token is revoked before the store's last save.
+    Collected and confirmed tokens keep working.
     """
     async_end_subscriptions(hass, entry.entry_id)
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
@@ -130,25 +139,26 @@ async def async_remove_config_entry_device(
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """On removing the integration, delete the TV user it created.
+    """On removing the integration, delete the TV and kiosk users it created.
 
     Home Assistant's `async_remove_user` revokes every refresh token of that
-    user first, so every paired TV loses access. A user id that now names
+    user first, so every paired display loses access. A user id that now names
     anyone else (an admin, a system user, a renamed user) is left alone.
     """
-    user_id = entry.data.get(CONF_TV_USER_ID)
+    await _remove_own_user(hass, entry.data.get(CONF_TV_USER_ID), TV_USER_NAME, "TV")
+    await _remove_own_user(hass, entry.data.get(CONF_KIOSK_USER_ID), KIOSK_USER_NAME, "kiosk")
+
+
+async def _remove_own_user(hass: HomeAssistant, user_id: object, name: str, label: str) -> None:
     if not isinstance(user_id, str):
         return
     user = await hass.auth.async_get_user(user_id)
     if user is None:
         return
-    if (
-        user.is_owner
-        or user.is_admin
-        or user.system_generated
-        or user.name != TV_USER_NAME
-    ):
-        _LOGGER.warning("Integration removed: the stored TV user id does not match; user kept")
+    if user.is_owner or user.is_admin or user.system_generated or user.name != name:
+        _LOGGER.warning(
+            "Integration removed: the stored %s user id does not match; user kept", label
+        )
         return
     await hass.auth.async_remove_user(user)
-    _LOGGER.debug("Integration removed: TV user and its tokens deleted")
+    _LOGGER.debug("Integration removed: %s user and its tokens deleted", label)

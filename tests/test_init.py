@@ -11,8 +11,10 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.home_kiosk.const import (
+    CONF_KIOSK_USER_ID,
     CONF_TV_USER_ID,
     DOMAIN,
+    KIOSK_USER_NAME,
     STORAGE_KEY,
     STORAGE_VERSION,
     TV_USER_NAME,
@@ -107,3 +109,42 @@ async def test_removing_the_entry_keeps_a_user_it_did_not_create(hass, hass_admi
         await hass.async_block_till_done()
         assert await hass.auth.async_get_user(user_id) is not None
     assert renamed.name != TV_USER_NAME
+
+
+async def test_removing_the_entry_deletes_the_kiosk_user_and_its_tokens(hass, hass_admin_user):
+    entry = MockConfigEntry(domain=DOMAIN, options={"writer_user_ids": []})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = hass.data[DATA_PAIRING][entry.entry_id]
+    invite = (await manager.create_invite("writer", hass_admin_user))["invite"]
+    token = (await manager.redeem(invite, new_id(), "Hall kiosk"))["token"]
+    kiosk_user_id = entry.data[CONF_KIOSK_USER_ID]
+    refresh = hass.auth.async_validate_access_token(token)
+    assert refresh.user.id == kiosk_user_id
+    # Confirmed, so only removing the entry can revoke it.
+    manager.confirm(next(iter(manager._unconfirmed)), kiosk_user_id, refresh.id)
+    assert not manager._unconfirmed
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert await hass.auth.async_get_user(kiosk_user_id) is None
+    assert hass.auth.async_get_refresh_token(refresh.id) is None
+    assert hass.auth.async_validate_access_token(token) is None
+    assert await hass.auth.async_get_user(hass_admin_user.id) is not None
+
+
+async def test_removing_the_entry_keeps_a_kiosk_user_id_it_did_not_create(hass, hass_admin_user):
+    renamed = MockUser(name="Porch screen").add_to_hass(hass)
+    for user_id in (hass_admin_user.id, renamed.id):
+        entry = MockConfigEntry(
+            domain=DOMAIN, data={CONF_KIOSK_USER_ID: user_id}, options={"writer_user_ids": []}
+        )
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+        assert await hass.auth.async_get_user(user_id) is not None
+    assert renamed.name != KIOSK_USER_NAME

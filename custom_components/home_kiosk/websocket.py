@@ -13,6 +13,11 @@ This is the security boundary for the shared household data:
 - `rename_device`, `remove_device`, `set_writers` and `sync_status` are admin only.
 - `pair_pending`, `pair_approve` and `pair_cancel_all` (TV pairing) are admin
   only. Pairing codes are never listed, logged or echoed.
+- `invite_create`, `invite_pending` and `invite_cancel_all` (invite pairing)
+  are admin only. `invite_create` is the only answer that carries an invite;
+  it is never listed or logged. `pair_cancel_all` cancels invites too.
+- A `register` with the token a redeemed invite gave that device confirms the
+  token (else it is revoked after 120 s).
 - Announcements (`announce`, `announcement_cancel`, `announcements`) are for
   writers and admins. A display gets its own through `snapshot` and
   `subscribe` with its `device_id`, and `announcement_dismiss` hides one on
@@ -49,15 +54,18 @@ from .auth import is_writer
 from .const import (
     API_VERSION,
     APP_VERSION_MAX,
+    CONF_KIOSK_USER_ID,
     CONF_TV_USER_ID,
     CONF_WRITER_USER_IDS,
     DEVICE_DETAIL_TEXT_KEYS,
     DEVICE_NAME_MAX,
     DOMAIN,
     EPOCH_MAX,
+    ERR_DEVICE_EXISTS,
     ERR_API_VERSION_MISMATCH,
     ERR_INVALID_CODE,
     ERR_INVALID_FORMAT,
+    ERR_INVALID_INVITE,
     ERR_LIMIT_EXCEEDED,
     ERR_NOT_FOUND,
     ERR_TOO_MANY_TVS,
@@ -65,6 +73,7 @@ from .const import (
     ERR_TV_USER_NOT_ALLOWED,
     ERR_TV_USER_NOT_READ_ONLY,
     ERR_UNAUTHORIZED,
+    ERR_UNAVAILABLE,
     MAX_CATALOGUE,
     MAX_DEVICES_PER_NON_WRITER,
     MAX_EDITS_PER_APPLY,
@@ -93,6 +102,9 @@ _MESSAGES = {
     ERR_TV_USER_NOT_READ_ONLY: "The TV user must not be an admin or a writer.",
     ERR_TV_USER_INACTIVE: "The TV user is disabled.",
     ERR_TV_USER_NOT_ALLOWED: "The TV user cannot be a writer.",
+    ERR_INVALID_INVITE: "Invalid invite.",
+    ERR_DEVICE_EXISTS: "This display is already known; remove it first.",
+    ERR_UNAVAILABLE: "The kiosk user must be active, not an admin, and a writer.",
 }
 
 # KioskStoreError codes to API error codes.
@@ -323,6 +335,9 @@ async def ws_register(hass, connection, msg_id, data, entry, store) -> None:
     device = await store.async_register(
         data["device_id"], data["kind"], data["app_version"], user_id=connection.user.id
     )
+    if (manager := hass.data.get(DATA_PAIRING, {}).get(entry.entry_id)) is not None:
+        # Keeps the token a redeemed invite gave this device, if this is it.
+        manager.confirm(device.device_id, connection.user.id, connection.refresh_token_id)
     connection.send_result(
         msg_id,
         {
@@ -645,13 +660,15 @@ async def ws_sync_status(hass, connection, msg_id, data, entry, store) -> None:
 
 @_command("home_kiosk/writers", {}, admin=True, api_version_required=False)
 async def ws_writers(hass, connection, msg_id, data, entry, store) -> None:
-    """Return configured writer user ids and the TV user id, which can never be one (admin)."""
+    """Writer user ids, the TV user id (never a writer) and the kiosk user id (admin)."""
     tv_user_id = entry.data.get(CONF_TV_USER_ID)
+    kiosk_user_id = entry.data.get(CONF_KIOSK_USER_ID)
     connection.send_result(
         msg_id,
         {
             "user_ids": list(entry.options.get(CONF_WRITER_USER_IDS, [])),
             "tv_user_id": tv_user_id if isinstance(tv_user_id, str) else None,
+            "kiosk_user_id": kiosk_user_id if isinstance(kiosk_user_id, str) else None,
         },
     )
 
@@ -697,8 +714,43 @@ async def ws_pair_approve(hass, connection, msg_id, data, entry, store) -> None:
 
 @_command("home_kiosk/pair_cancel_all", {}, admin=True, api_version_required=False)
 async def ws_pair_cancel_all(hass, connection, msg_id, data, entry, store) -> None:
-    """Cancel every open pairing and revoke uncollected tokens (admin)."""
+    """Cancel every open pairing and invite, and revoke uncollected tokens (admin)."""
     _pairing(hass, entry).cancel_all()
+    connection.send_result(msg_id, {})
+
+
+# ---------------------------------------------------------------------- invite pairing (admin)
+
+
+def _invite_refused(err: PairingError) -> _Refused:
+    return _Refused(err.code if err.code in _MESSAGES else ERR_INVALID_FORMAT)
+
+
+@_command(
+    "home_kiosk/invite_create",
+    {vol.Required("role"): _str_max(_KIND_MAX)},
+    admin=True,
+    api_version_required=False,
+)
+async def ws_invite_create(hass, connection, msg_id, data, entry, store) -> None:
+    """Open a one-time invite for `role` (admin). The answer is the only copy of it."""
+    try:
+        result = await _pairing(hass, entry).create_invite(data["role"], connection.user)
+    except PairingError as err:
+        raise _invite_refused(err) from None
+    connection.send_result(msg_id, result)
+
+
+@_command("home_kiosk/invite_pending", {}, admin=True, api_version_required=False)
+async def ws_invite_pending(hass, connection, msg_id, data, entry, store) -> None:
+    """Open invites: age and role only, never the invite (admin)."""
+    connection.send_result(msg_id, {"pending": _pairing(hass, entry).pending_invites()})
+
+
+@_command("home_kiosk/invite_cancel_all", {}, admin=True, api_version_required=False)
+async def ws_invite_cancel_all(hass, connection, msg_id, data, entry, store) -> None:
+    """Cancel every open invite (admin)."""
+    _pairing(hass, entry).cancel_invites()
     connection.send_result(msg_id, {})
 
 
@@ -722,6 +774,9 @@ _COMMANDS = (
     ws_pair_pending,
     ws_pair_approve,
     ws_pair_cancel_all,
+    ws_invite_create,
+    ws_invite_pending,
+    ws_invite_cancel_all,
 )
 
 

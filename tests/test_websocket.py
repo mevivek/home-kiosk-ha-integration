@@ -787,7 +787,11 @@ async def test_set_writers_refuses_the_tv_user(hass, env):
 
     # The panel learns which user to leave out of its writer picker.
     result = _ok(await _call(env.admin, {"type": "home_kiosk/writers"}))
-    assert result == {"user_ids": [env.writer_user.id], "tv_user_id": tv.id}
+    assert result == {
+        "user_ids": [env.writer_user.id],
+        "tv_user_id": tv.id,
+        "kiosk_user_id": None,
+    }
     # Other users are still fine.
     result = _ok(await _call(env.admin, {"type": "home_kiosk/set_writers", "user_ids": [env.other_user.id]}))
     assert result == {"user_ids": [env.other_user.id]}

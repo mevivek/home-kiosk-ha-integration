@@ -7,6 +7,7 @@ const {
   nextOccurrence, daysUntil, countdownText, milestoneText, upcomingDates, relativeTime,
   displayNameError, shortDeviceId, deviceDetailRows, artCellState,
   secondsUntilMidnight, announcementDuration, timeLeft,
+  inviteAddress, parseInviteHost, invitePayload, qrPath,
 } = await import(pathToFileURL(panelPath).href);
 
 const ymd = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()];
@@ -64,7 +65,6 @@ assert.equal(shortDeviceId("3F2A-9C1B"), "9c1b");
 assert.equal(shortDeviceId(""), "");
 assert.equal(shortDeviceId(null), "");
 assert.equal(shortDeviceId(12345), "");
-
 console.log("panel helpers ok");
 
 // Device details rows.
@@ -135,3 +135,32 @@ assert.equal(timeLeft(at(300), annNow), "5 min");
 assert.equal(timeLeft(at(7200), annNow), "2 h");
 assert.equal(timeLeft(at(3 * 86400), annNow), "3 days");
 assert.equal(timeLeft(at(86400), annNow), "1 day");
+
+// Invite QR helpers.
+assert.deepEqual(inviteAddress({ protocol: "http:", hostname: "homeassistant.local", port: "8123" }), { host: "homeassistant.local", port: 8123, tls: false });
+assert.deepEqual(inviteAddress({ protocol: "https:", hostname: "ha.example", port: "" }), { host: "ha.example", port: 443, tls: true });
+assert.deepEqual(inviteAddress({ protocol: "http:", hostname: "[fd00::1]", port: "8123" }), { host: "fd00::1", port: 8123, tls: false });
+assert.deepEqual(parseInviteHost("192.168.1.5", 8123), { host: "192.168.1.5", port: 8123 });
+assert.deepEqual(parseInviteHost(" ha.local:8123 ", 80), { host: "ha.local", port: 8123 });
+assert.deepEqual(parseInviteHost("[fd00::1]:8123", 80), { host: "fd00::1", port: 8123 });
+assert.deepEqual(parseInviteHost("[fd00::1]", 80), { host: "fd00::1", port: 80 });
+assert.deepEqual(parseInviteHost("fd00::1", 80), { host: "fd00::1", port: 80 });
+for (const bad of ["", "   ", "a b", "ha.local:0", "ha.local:70000", "ha.local:x", "http://ha.local", "ha.local/x", "a@b"]) {
+  assert.equal(parseInviteHost(bad, 80), null, bad);
+}
+assert.equal(
+  invitePayload({ host: "fd00::1", port: 8123, tls: false, code: "AbC-_123", role: "writer" }),
+  "homekiosk://invite?v=1&host=fd00%3A%3A1&port=8123&tls=0&code=AbC-_123&role=writer",
+);
+assert.equal(
+  invitePayload({ host: "ha.example", port: 443, tls: true, code: "x", role: "read_only" }),
+  "homekiosk://invite?v=1&host=ha.example&port=443&tls=1&code=x&role=read_only",
+);
+const { default: qrcodegen } = await import(new URL("./qrcode.js", pathToFileURL(panelPath)).href);
+const sample = invitePayload({ host: "192.168.1.5", port: 8123, tls: false, code: "A".repeat(32), role: "writer" });
+const qr = qrcodegen.QrCode.encodeText(sample, qrcodegen.QrCode.Ecc.MEDIUM);
+assert.ok(qr.size >= 21 && qr.size <= 61);
+const path = qrPath(qr, 2);
+assert.equal((path.match(/M/g) || []).length, Array.from({ length: qr.size * qr.size }, (_, i) => qr.getModule(i % qr.size, Math.floor(i / qr.size))).filter(Boolean).length);
+assert.ok(path.startsWith("M"));
+console.log("panel helpers ok");

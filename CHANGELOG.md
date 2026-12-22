@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Pair a new kiosk with a QR code
+- The **Displays** tab has a **Pair a new kiosk** action (admin only) that shows a QR code. A new kiosk (the iOS app now) scans it and redeems the invite with `POST /api/home_kiosk/pair` `action: "redeem"`, receiving its own long-lived token once, so no token is typed. The invite is random (192 bits), single use, valid for 5 minutes, held in memory only, limited to 3 open and to 10 redeem requests a minute per address, and cancelled when the integration unloads. Every invite failure gets the same `404 invalid_invite` answer. The QR holds the address, the secret and a role hint, never a token. The payload and request are specified in `docs/invite-pairing.md`.
+- Kiosks that can edit (role `writer`) get a dedicated non-admin, local-network-only `Home Kiosk` user, created on first use and added to the writer list. Read-only invites use the `Home Kiosk TV` user, as TV pairing does. Each device gets its own revocable token named after its device id; a display that is already registered must be removed before it can be paired with a QR code again (`409 device_exists`); a token is revoked when the display is removed, when an administrator uses **Cancel all** before it is confirmed, or when it does not call `home_kiosk/register` with it within 120 seconds. Removing the integration deletes the `Home Kiosk` user too.
+- New admin commands `home_kiosk/invite_create`, `home_kiosk/invite_pending` and `home_kiosk/invite_cancel_all`; `home_kiosk/writers` also returns `kiosk_user_id`; `pair_cancel_all` also closes invites. Diagnostics show only the number of open invites.
+- The panel draws the QR in the browser with a bundled copy of Project Nayuki's QR Code generator (MIT), served as a second static file. Nothing is sent to an outside service.
+- Additive, so `API_VERSION` stays `1`. An older integration answers `400` to `redeem`: update the integration before using the QR flow.
+
 ## 0.4.3
 
 Notify entities

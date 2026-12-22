@@ -48,6 +48,18 @@ const ANN_DURATIONS = [
   ["none", "Until cancelled"],
 ];
 
+const INVITE_ROLES = [
+  ["writer", "Kiosk (can edit family dates and shopping)"],
+  ["read_only", "Read-only display"],
+];
+const INVITE_TTL_S = 300;
+const INVITE_ERRORS = {
+  limit_exceeded: "Too many open invites. Cancel one first.",
+  unauthorized: "Only an administrator can pair a kiosk.",
+  not_found: "Home Kiosk is not loaded.",
+  invalid_format: "Check the address and try again.",
+};
+
 const PAIR_ERRORS = {
   invalid_code: "That code is not waiting. Check the TV.",
   too_many_tvs: "This TV user already has 3 displays.",
@@ -178,6 +190,63 @@ export function timeLeft(expiresIso, now) {
   if (hours < 24) return `${hours} h`;
   const days = Math.round(hours / 24);
   return `${days} ${days === 1 ? "day" : "days"}`;
+}
+
+/**
+ * The address a kiosk should use to reach Home Assistant, from a page location.
+ * IPv6 hosts come without brackets. Returns {host, port, tls}.
+ */
+export function inviteAddress(loc) {
+  const tls = loc.protocol === "https:";
+  const host = String(loc.hostname || "").replace(/^\[|\]$/g, "");
+  const port = loc.port ? Number(loc.port) : tls ? 443 : 80;
+  return { host, port, tls };
+}
+
+/** Parse "host", "host:port" or "[v6]:port". Returns {host, port} or null when it is not an address. */
+export function parseInviteHost(text, defaultPort) {
+  const value = String(text || "").trim();
+  if (!value || value.length > 253 || /[\s/?#@]/.test(value)) return null;
+  let host = value;
+  let port = defaultPort;
+  const bracket = /^\[([0-9A-Fa-f:.]+)\](?::([0-9]{1,5}))?$/.exec(value);
+  if (bracket) {
+    host = bracket[1];
+    if (bracket[2] !== undefined) port = Number(bracket[2]);
+  } else if (/^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:/.test(value)) {
+    host = value;
+  } else {
+    const plain = /^([^:]+)(?::([0-9]{1,5}))?$/.exec(value);
+    if (!plain) return null;
+    host = plain[1];
+    if (plain[2] !== undefined) port = Number(plain[2]);
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return { host, port };
+}
+
+/** The text a new kiosk scans. It holds the one-time invite secret: never log it or show it as text. */
+export function invitePayload({ host, port, tls, code, role }) {
+  const q = new URLSearchParams({
+    v: "1",
+    host: String(host),
+    port: String(port),
+    tls: tls ? "1" : "0",
+    code: String(code),
+    role: String(role),
+  });
+  return `homekiosk://invite?${q.toString()}`;
+}
+
+/** SVG path data (one square per dark module) for a QR code object from qrcode.js. */
+export function qrPath(qr, border = 2) {
+  const parts = [];
+  for (let y = 0; y < qr.size; y++) {
+    for (let x = 0; x < qr.size; x++) {
+      if (qr.getModule(x, y)) parts.push(`M${x + border},${y + border}h1v1h-1z`);
+    }
+  }
+  return parts.join("");
 }
 
 const NOT_REPORTED = "Not reported";
@@ -904,6 +973,21 @@ const STYLE = `
   .ann-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .ann-meta { margin: 0; font-size: 12.5px; color: var(--hk-muted); overflow-wrap: anywhere; }
   .ann-item .btn { flex: none; }
+  .invite-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: start; }
+  .invite-qr {
+    display: grid;
+    gap: 8px;
+    justify-items: center;
+    padding: 12px;
+    border-radius: 12px;
+    background: #fff;
+    color: #000;
+  }
+  .invite-qr svg { width: 240px; height: 240px; display: block; shape-rendering: crispEdges; }
+  .invite-qr .count { font-size: 13px; color: #333; font-variant-numeric: tabular-nums; }
+  .invite-qr[hidden] { display: none; }
+  .check-row { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+  .check-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--hk-accent); }
   .pair-banner {
     display: flex;
     align-items: center;
@@ -1306,6 +1390,7 @@ const STYLE = `
     .masthead { gap: 10px; }
     .masthead-actions { padding-top: 0; }
     .pair-fields { grid-template-columns: 1fr; }
+    .invite-grid { grid-template-columns: 1fr; }
     .upcoming {
       grid-template-columns: none;
       grid-auto-flow: column;
@@ -1408,6 +1493,13 @@ class HomeKioskPanel extends BaseElement {
     this._tabsObserver = null;
     this._pairTimer = null;
     this._pairBusy = false;
+    // Invite QR: the secret lives in this object only, in memory, and is wiped on expiry, cancel or leaving.
+    this._inviteCard = null;
+    this._inviteOpen = false;
+    this._invite = null;
+    this._inviteTimer = null;
+    // Bumped when an invite is cleared, so a create still in flight is dropped.
+    this._inviteGen = 0;
     this._toastTimer = null;
     this._annCard = null;
     this._annTimer = null;
@@ -1418,6 +1510,7 @@ class HomeKioskPanel extends BaseElement {
     this._annScope = "all";
     this._annTargets = new Set();
     this._onVisibility = () => {
+      if (document.hidden) this._clearInvite(true);
       this._syncPairPolling();
       this._syncAnnPolling();
     };
@@ -1475,6 +1568,7 @@ class HomeKioskPanel extends BaseElement {
     document.removeEventListener("visibilitychange", this._onVisibility);
     this._stopPairPolling();
     this._stopAnnPolling();
+    this._clearInvite(true);
     if (this._tabsObserver) {
       this._tabsObserver.disconnect();
       this._tabsObserver = null;
@@ -1785,6 +1879,7 @@ class HomeKioskPanel extends BaseElement {
 
   _setTab(id, focus = false) {
     if (this._tab === id) return;
+    if (id !== "displays") this._clearInvite(true);
     this._tab = id;
     try {
       if (globalThis.sessionStorage) sessionStorage.setItem("home-kiosk-tab", id);
@@ -2132,13 +2227,14 @@ class HomeKioskPanel extends BaseElement {
     }
     const parts = [this._getPairBanner()];
     const toggle = this._renderPairToggle();
+    const inviteToggle = this._renderInviteToggle();
     if (devices.length === 0) {
       parts.push(
         h("section", { class: "section" },
           h("div", { class: "empty" },
             h("strong", { text: "No displays yet" }),
-            h("p", { text: "A kiosk shows up here once it connects to Home Assistant. You can also pair a TV." }),
-            toggle,
+            h("p", { text: "A kiosk shows up here once it connects to Home Assistant. You can also pair a new kiosk with a QR code, or a TV with a code." }),
+            h("div", { class: "pair-actions" }, inviteToggle, toggle),
           ),
         ),
       );
@@ -2147,7 +2243,8 @@ class HomeKioskPanel extends BaseElement {
     for (const d of devices) parts.push(this._renderDevice(d));
     this._annShown = devices.length > 0;
     if (this._annShown) parts.push(this._getAnnCard(devices));
-    if (devices.length > 0) parts.push(h("div", { class: "pair-actions" }, toggle));
+    if (devices.length > 0) parts.push(h("div", { class: "pair-actions" }, inviteToggle, toggle));
+    if (this._inviteOpen) parts.push(this._getInviteCard());
     // Always built, even while closed, so polling keeps the waiting list and banner current.
     const pairCard = this._getPairCard();
     if (this._pairOpen) parts.push(pairCard);
@@ -2379,6 +2476,169 @@ class HomeKioskPanel extends BaseElement {
       form,
       this._annList,
     );
+  }
+
+  _renderInviteToggle() {
+    return h("button", {
+      type: "button",
+      class: "btn",
+      "aria-expanded": this._inviteOpen ? "true" : "false",
+      "aria-controls": "hk-invite-card",
+      dataset: { fk: "invite-open" },
+      onclick: () => {
+        if (this._inviteOpen) {
+          this._clearInvite(true);
+        } else {
+          this._inviteOpen = true;
+          this._render();
+        }
+      },
+    }, this._inviteOpen ? "Hide kiosk pairing" : "Pair a new kiosk");
+  }
+
+  _inviteErrorText(err) {
+    const code = err && err.code;
+    if (code && INVITE_ERRORS[code]) return INVITE_ERRORS[code];
+    return "Could not create the invite.";
+  }
+
+  /** Forget the invite secret and the QR. With `cancel`, also close it on the server. */
+  _clearInvite(cancel) {
+    // An invite is "made" from the moment its create is sent, so a cancel also reaches one still in flight.
+    const had = this._invite !== null || this._inviteCreating;
+    this._inviteGen += 1;
+    this._invite = null;
+    if (this._inviteTimer) {
+      clearInterval(this._inviteTimer);
+      this._inviteTimer = null;
+    }
+    const wasOpen = this._inviteOpen;
+    if (cancel) this._inviteOpen = false;
+    if (this._inviteQr) {
+      this._inviteQr.replaceChildren();
+      this._inviteBox.hidden = true;
+    }
+    // Only an invite this panel made is cancelled: other admins' invites are left alone.
+    if (cancel && had && this._hass) {
+      this._send({ type: "home_kiosk/invite_cancel_all" }).catch(() => {
+        // Best effort: the invite expires on its own within 5 minutes.
+      });
+    }
+    if (cancel && wasOpen && this._mounted && this._snapshot) this._render();
+  }
+
+  _tickInvite() {
+    const inv = this._invite;
+    if (!inv) return;
+    const left = Math.max(0, Math.ceil((inv.endsAt - Date.now()) / 1000));
+    if (left <= 0) {
+      this._clearInvite(false);
+      this._inviteMsg("The invite expired. Create a new one.", "bad");
+      this._inviteCreate.disabled = false;
+      return;
+    }
+    const m = Math.floor(left / 60);
+    this._inviteCount.textContent = `Valid for ${m}:${String(left % 60).padStart(2, "0")}. Use once.`;
+  }
+
+  _inviteMsg(text, kind) {
+    this._inviteMessage.textContent = text;
+    this._inviteMessage.className = `pair-msg ${kind || ""}`;
+  }
+
+  async _showInvite(role, address, tls) {
+    const gen = this._inviteGen;
+    this._inviteCreating = true;
+    let qrcodegen;
+    let res;
+    try {
+      [{ default: qrcodegen }, res] = await Promise.all([
+        import("./qrcode.js"),
+        this._send({ type: "home_kiosk/invite_create", role }),
+      ]);
+    } finally {
+      this._inviteCreating = false;
+    }
+    if (gen !== this._inviteGen) {
+      // Cancelled or left while the invite was being made: drop the secret, never draw it.
+      return;
+    }
+    const text = invitePayload({ host: address.host, port: address.port, tls, code: res.invite, role: res.role });
+    const qr = qrcodegen.QrCode.encodeText(text, qrcodegen.QrCode.Ecc.MEDIUM);
+    const border = 2;
+    const dim = qr.size + border * 2;
+    // Built by the parser from numbers only; the secret is in the path geometry, never in markup text.
+    const markup = `<svg viewBox="0 0 ${dim} ${dim}" role="img" aria-label="Invite QR code"><path d="${qrPath(qr, border)}" fill="#000"></path></svg>`;
+    const svg = document.importNode(new DOMParser().parseFromString(markup, "text/html").body.firstElementChild, true);
+    this._invite = { endsAt: Date.now() + Math.min(Number(res.expires_in) || INVITE_TTL_S, INVITE_TTL_S) * 1000 };
+    this._inviteQr.replaceChildren(svg);
+    this._inviteBox.hidden = false;
+    this._tickInvite();
+    if (this._inviteTimer) clearInterval(this._inviteTimer);
+    this._inviteTimer = setInterval(() => this._tickInvite(), 1000);
+  }
+
+  _getInviteCard() {
+    if (this._inviteCard) return this._inviteCard;
+    const role = options(h("select", { "aria-label": "Kiosk type", dataset: { fk: "invite-role" } }), INVITE_ROLES, "writer");
+    const guess = inviteAddress(globalThis.location || { protocol: "http:", hostname: "", port: "" });
+    const addrText = guess.host.includes(":") ? `[${guess.host}]:${guess.port}` : `${guess.host}:${guess.port}`;
+    const addr = h("input", { type: "text", value: addrText, autocomplete: "off", spellcheck: false, "aria-label": "Home Assistant address", dataset: { fk: "invite-address" } });
+    const tlsBox = h("input", { type: "checkbox", dataset: { fk: "invite-tls" } });
+    tlsBox.checked = guess.tls;
+    this._inviteMessage = h("p", { class: "pair-msg", role: "status", "aria-live": "polite" });
+    this._inviteCreate = h("button", { type: "submit", class: "btn primary", dataset: { fk: "invite-create" } }, "Show QR code");
+    const form = h("form", { class: "pair-form", "aria-label": "Pair a new kiosk", noValidate: true },
+      h("label", { class: "field" }, h("span", { class: "label", text: "Kiosk type" }), role),
+      h("label", { class: "field" },
+        h("span", { class: "label", text: "Home Assistant address" }),
+        addr,
+        h("span", { class: "note", text: "The address the kiosk uses on your home network." }),
+      ),
+      h("label", { class: "check-row" }, tlsBox, h("span", { text: "Address uses https" })),
+      h("div", { class: "form-actions" }, this._inviteCreate),
+      this._inviteMessage,
+    );
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const parsed = parseInviteHost(addr.value, tlsBox.checked ? 443 : 80);
+      if (!parsed) {
+        this._inviteMsg("Enter the address as host or host:port.", "bad");
+        addr.focus();
+        return;
+      }
+      this._inviteCreate.disabled = true;
+      this._inviteMsg("");
+      try {
+        await this._showInvite(role.value, parsed, tlsBox.checked);
+      } catch (err) {
+        this._clearInvite(false);
+        this._inviteMsg(this._inviteErrorText(err), "bad");
+      } finally {
+        if (!this._invite) this._inviteCreate.disabled = false;
+      }
+    });
+    this._inviteQr = h("div", { role: "group" });
+    this._inviteCount = h("span", { class: "count", "aria-live": "off" });
+    const done = h("button", { type: "button", class: "btn quiet", dataset: { fk: "invite-cancel" }, onclick: () => {
+      this._clearInvite(true);
+    } }, "Cancel invite");
+    this._inviteBox = h("div", { class: "invite-qr", hidden: true }, this._inviteQr, this._inviteCount, done);
+    this._inviteCard = h("section", { class: "section", id: "hk-invite-card", "aria-labelledby": "hk-invite-title" },
+      h("h2", { id: "hk-invite-title", text: "Pair a new kiosk" }),
+      h("div", { class: "invite-grid" },
+        h("div", null,
+          h("ol", { class: "steps" },
+            h("li", { text: "Open Home Kiosk on the new device while it is on this network." }),
+            h("li", { text: "Choose the Home Assistant QR option and scan this code." }),
+            h("li", { text: "The code works once and stops working after 5 minutes." }),
+          ),
+          form,
+        ),
+        this._inviteBox,
+      ),
+    );
+    return this._inviteCard;
   }
 
   _renderPairToggle() {

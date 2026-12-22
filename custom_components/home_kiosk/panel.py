@@ -12,6 +12,9 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN, PANEL_COMPONENT, PANEL_STATIC_URL, PANEL_URL_PATH
 
 _PANEL_JS = Path(__file__).parent / "frontend" / "home-kiosk-panel.js"
+# Next to the panel module, so its relative `import("./qrcode.js")` resolves here.
+PANEL_QR_STATIC_URL = PANEL_STATIC_URL.rsplit("/", 1)[0] + "/qrcode.js"
+_QR_JS = Path(__file__).parent / "frontend" / "qrcode.js"
 _MANIFEST = Path(__file__).parent / "manifest.json"
 _STATIC_REGISTERED_KEY = f"{DOMAIN}_static_registered"
 
@@ -28,7 +31,11 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     """Serve the static JS bundle (once per Home Assistant run) and register the admin panel."""
     if not hass.data.get(_STATIC_REGISTERED_KEY) and getattr(hass, "http", None) is not None:
         await hass.http.async_register_static_paths(
-            [StaticPathConfig(PANEL_STATIC_URL, str(_PANEL_JS), cache_headers=True)]
+            [
+                StaticPathConfig(PANEL_STATIC_URL, str(_PANEL_JS), cache_headers=True),
+                # The panel imports this relative to its own URL when it draws an invite QR.
+                StaticPathConfig(PANEL_QR_STATIC_URL, str(_QR_JS), cache_headers=True),
+            ]
         )
         hass.data[_STATIC_REGISTERED_KEY] = True
 

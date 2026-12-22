@@ -56,11 +56,14 @@ Every command except the admin-only ones carries `api_version: 1`. Any other ver
 | `home_kiosk/rename_device` | `device_id, name` | `revision` | admin |
 | `home_kiosk/remove_device` | `device_id` | `revision` | admin |
 | `home_kiosk/set_writers` | `user_ids` | `user_ids` | admin |
-| `home_kiosk/writers` | | `user_ids` | admin |
+| `home_kiosk/writers` | | `user_ids`, `tv_user_id`, `kiosk_user_id` | admin |
 | `home_kiosk/sync_status` | | `rejections` (refused edits per user id) | admin |
 | `home_kiosk/pair_pending` | | `pending` (`age_s`, `remote` per open pairing; codes are never listed) | admin |
 | `home_kiosk/pair_approve` | `code` (6 digits), `name` (1-40 characters) | `device_id, name`; errors `invalid_code`, `too_many_tvs`, `tv_user_not_read_only` (the `Home Kiosk TV` user was given admin rights), `tv_user_inactive` (that user was deactivated), `unauthorized` | admin |
-| `home_kiosk/pair_cancel_all` | | | admin |
+| `home_kiosk/pair_cancel_all` | | (also closes every open invite) | admin |
+| `home_kiosk/invite_create` | `role` (`writer` or `read_only`) | `invite` (the one-time secret, shown once), `expires_in` (300), `role`; errors `limit_exceeded`, `unauthorized` | admin |
+| `home_kiosk/invite_pending` | | `pending` (`age_s`, `role` per open invite; the secret is never listed) | admin |
+| `home_kiosk/invite_cancel_all` | | | admin |
 
 Errors: `api_version_mismatch`, `unauthorized`, `invalid_format`, `not_found`, `limit_exceeded`, and `tv_user_not_allowed` from `set_writers` (the `Home Kiosk TV` user can never be a writer). Error messages are fixed and never repeat what was sent.
 
@@ -88,6 +91,17 @@ The TV talks to `POST /api/home_kiosk/pair` with JSON (`start`, `poll`, `cancel`
 - While the integration is unloaded or reloading, the endpoint answers `404 {"error":"not_loaded"}`.
 
 The panel never lists codes: read the code on the TV. Use **Cancel all** to close every open pairing. The TV's token is long-lived (10 years). It is revoked when the TV pairs again and when you remove the display, either in the panel's **Displays** tab or on the device's page in Home Assistant; a removed TV loses access immediately.
+
+## Pair a new kiosk with a QR code
+
+For a kiosk that must edit shared data (for example the iOS kiosk), no token is typed. In the **Home Kiosk** panel (admin only), open the **Displays** tab, choose **Pair a new kiosk**, pick the kind and the address, and show the QR code. The new kiosk scans it within 5 minutes and receives its own long-lived token once, through the same `POST /api/home_kiosk/pair` endpoint (`action: "redeem"`).
+
+- A **Kiosk** token belongs to a dedicated non-admin user named `Home Kiosk` (local network only), created on first use and added to the writer list. A **Read-only display** token belongs to the `Home Kiosk TV` user, as with TV pairing.
+- The invite is random, single use, valid for 5 minutes, held in memory only and never logged. The QR holds the address, a secret and a role hint, never a token.
+- Each device has its own revocable token: removing the display revokes it at once. A display that is already registered must be removed before it can be paired with a QR code again.
+- Additive: `API_VERSION` stays `1`, and TV pairing and existing kiosks are unchanged.
+
+The QR payload and the redeem request and answers are specified in [docs/invite-pairing.md](docs/invite-pairing.md).
 
 ### TV settings
 
@@ -119,7 +133,7 @@ Services:
 
 ## Network exposure
 
-The pairing endpoint is the only unauthenticated route and answers only local-network clients. Do not expose Home Assistant's `/api/home_kiosk/pair` path to the internet through a reverse proxy or tunnel. Everything else requires a signed-in Home Assistant user.
+The pairing endpoint (TV codes and invite QR codes) is the only unauthenticated route and answers only local-network clients. Do not expose Home Assistant's `/api/home_kiosk/pair` path to the internet through a reverse proxy or tunnel. Everything else requires a signed-in Home Assistant user.
 
 ## Messages to displays
 

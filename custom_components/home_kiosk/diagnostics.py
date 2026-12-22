@@ -1,6 +1,7 @@
 """Diagnostics: counts, versions and device details only.
 
-No names, dates, device ids, user ids or announcement text.
+No names, dates, device ids, user ids, announcement text, invites or tokens
+(open invites are a count).
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import API_VERSION, CONF_WRITER_USER_IDS, DOMAIN
+from .pairing import DATA_PAIRING
 
 
 async def async_get_config_entry_diagnostics(
@@ -21,6 +23,7 @@ async def async_get_config_entry_diagnostics(
         return {"api_version": API_VERSION, "loaded": False}
     snap = store.snapshot()
     dates = store.family_dates
+    manager = hass.data.get(DATA_PAIRING, {}).get(entry.entry_id)
     return {
         "api_version": API_VERSION,
         "loaded": True,
@@ -34,6 +37,8 @@ async def async_get_config_entry_diagnostics(
             "refused_edits": sum(store.rejection_counts.values()),
             # Counts only: announcement text is never in diagnostics.
             "announcements": store.announcements.active_count,
+            # A count only: an invite itself is never in diagnostics.
+            "open_invites": manager.open_invites if manager is not None else 0,
         },
         # What each display reported about itself; never its id or name.
         "devices": sorted(

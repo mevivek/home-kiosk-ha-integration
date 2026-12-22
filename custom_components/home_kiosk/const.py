@@ -164,7 +164,7 @@ PAIR_MAX_OPEN: Final = 3
 PAIR_MAX_FAILED: Final = 5
 PAIR_POLL_INTERVAL: Final = 3
 # Requests per client IP in a sliding 60 s window, per action.
-PAIR_RATE: Final = MappingProxyType({"start": 6, "poll": 40, "cancel": 10})
+PAIR_RATE: Final = MappingProxyType({"start": 6, "poll": 40, "cancel": 10, "redeem": 10})
 PAIR_RATE_WINDOW: Final = 60
 TV_USER_NAME: Final = "Home Kiosk TV"
 PAIR_BODY_MAX: Final = 1024
@@ -177,6 +177,23 @@ ERR_TOO_MANY_TVS: Final = "too_many_tvs"
 ERR_TV_USER_NOT_READ_ONLY: Final = "tv_user_not_read_only"
 ERR_TV_USER_INACTIVE: Final = "tv_user_inactive"
 ERR_TV_USER_NOT_ALLOWED: Final = "tv_user_not_allowed"
+
+# Invite pairing: an admin shows a one-time invite (QR) for 5 minutes; a new
+# display redeems it with `POST /api/home_kiosk/pair {"action": "redeem"}`.
+INVITE_TTL: Final = 300
+INVITE_MAX_OPEN: Final = 3
+# Role chosen by the admin who creates the invite, never by the device.
+INVITE_ROLE_WRITER: Final = "writer"
+INVITE_ROLE_READ_ONLY: Final = "read_only"
+INVITE_ROLES: Final = (INVITE_ROLE_WRITER, INVITE_ROLE_READ_ONLY)
+# The shared non-admin user writer kiosks sign in as; its id is in entry data.
+KIOSK_USER_NAME: Final = "Home Kiosk"
+CONF_KIOSK_USER_ID: Final = "kiosk_user_id"
+ERR_INVALID_INVITE: Final = "invalid_invite"
+ERR_UNAVAILABLE: Final = "unavailable"
+ERR_TOO_MANY_DEVICES: Final = "too_many_devices"
+ERR_DEVICE_KIND_MISMATCH: Final = "device_kind_mismatch"
+ERR_DEVICE_EXISTS: Final = "device_exists"
 
 # Config entry options.
 CONF_WRITER_USER_IDS: Final = "writer_user_ids"

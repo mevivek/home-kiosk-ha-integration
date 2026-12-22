@@ -1,4 +1,7 @@
-"""POST /api/home_kiosk/pair: the TV's unauthenticated pairing endpoint.
+"""POST /api/home_kiosk/pair: the unauthenticated pairing endpoint.
+
+Actions `start`, `poll` and `cancel` pair a TV with a code; `redeem` trades
+an admin's one-time invite for a display's own token (see `pairing.py`).
 
 Order of checks: the caller must be on the local network and not come in
 through Home Assistant Cloud remote access (else 403 `not_local`, before
@@ -9,6 +12,14 @@ naming a known action (else 400), the caller's per-action rate must allow it
 Every response is JSON with `Cache-Control: no-store`. A poll for a pair id
 that expired, was cancelled, was already collected or never existed gets the
 same 404 answer. Nothing a caller sends is echoed or logged.
+
+A redeem checks `api_version` (else 426) and the device id and name (else
+400) before the invite is looked at, so an old app cannot use up an invite.
+Every invite failure (unknown, expired, used, cancelled, malformed or
+missing) is the same 404 `invalid_invite`. `409` (`unavailable`,
+`device_exists`, `too_many_devices`, `device_kind_mismatch`) is only for a
+valid invite, and keeps it. A known display is re-paired only after an admin
+removes it.
 """
 
 from __future__ import annotations
@@ -27,8 +38,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.network import is_cloud_connection
 from homeassistant.util.network import is_local
 
-from .const import API_VERSION, DOMAIN, PAIR_BODY_MAX
-from .models import validate_uuid4
+from .const import API_VERSION, DOMAIN, ERR_INVALID_INVITE, PAIR_BODY_MAX
+from .models import validate_device_name, validate_uuid4
 from .pairing import DATA_PAIRING, PairingError, PairingManager
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +51,7 @@ _FIELDS = {
     "start": {"action", "device_id", "api_version"},
     "poll": {"action", "pair_id"},
     "cancel": {"action", "pair_id"},
+    "redeem": {"action", "invite", "device_id", "device_name", "api_version"},
 }
 
 
@@ -146,6 +158,8 @@ class PairView(HomeAssistantView):
 
         if action == "start":
             return self._start(manager, body, remote)
+        if action == "redeem":
+            return await self._redeem(manager, body)
         pair_id = _pair_id(body)
         if pair_id is None:
             return _bad()
@@ -171,6 +185,25 @@ class PairView(HomeAssistantView):
         try:
             return _reply(manager.start(device_id, remote))
         except PairingError as err:
+            return _reply({"error": err.code}, 409)
+
+    @staticmethod
+    async def _redeem(manager: PairingManager, body: dict[str, Any]) -> web.Response:
+        version = body.get("api_version")
+        if isinstance(version, bool) or not isinstance(version, int):
+            return _bad()
+        if version != API_VERSION:
+            return _reply({"error": "api_version"}, 426)
+        try:
+            device_id = validate_uuid4(body.get("device_id"))
+            name = validate_device_name(body.get("device_name"))
+        except vol.Invalid:
+            return _bad()
+        try:
+            return _reply(await manager.redeem(body.get("invite"), device_id, name))
+        except PairingError as err:
+            if err.code == ERR_INVALID_INVITE:
+                return _reply({"error": ERR_INVALID_INVITE}, 404)
             return _reply({"error": err.code}, 409)
 
 

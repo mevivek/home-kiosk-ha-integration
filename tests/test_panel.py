@@ -8,6 +8,7 @@ import re
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.home_kiosk.const import CLOCK_STYLES, DOMAIN, PANEL_STATIC_URL, PANEL_URL_PATH
+from custom_components.home_kiosk.panel import PANEL_QR_STATIC_URL
 
 PANEL_JS = (
     Path(__file__).resolve().parent.parent
@@ -16,6 +17,7 @@ PANEL_JS = (
     / "frontend"
     / "home-kiosk-panel.js"
 )
+QR_JS = PANEL_JS.with_name("qrcode.js")
 
 
 async def test_panel_registered_admin_only_and_removed_on_unload(hass):
@@ -57,6 +59,28 @@ async def test_static_js_served(hass, hass_client):
     assert body == PANEL_JS.read_text(encoding="utf-8")
 
 
+async def test_qr_js_served_and_isolated(hass, hass_client):
+    entry = MockConfigEntry(domain=DOMAIN, options={"writer_user_ids": []})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = await hass_client()
+    resp = await client.get(PANEL_QR_STATIC_URL)
+    assert resp.status == 200
+    body = await resp.text()
+    assert body == QR_JS.read_text(encoding="utf-8")
+    # The vendored encoder (MIT) makes no network calls and touches no DOM.
+    for banned in ("fetch(", "XMLHttpRequest", "WebSocket", "innerHTML", "document.", "import("):
+        assert banned not in body
+    assert not re.search(r"^\s*import\s", body, re.M)
+
+
+def test_panel_imports_qr_relative_to_itself():
+    assert PANEL_QR_STATIC_URL.rsplit("/", 1)[0] == PANEL_STATIC_URL.rsplit("/", 1)[0]
+    assert 'import("./qrcode.js")' in PANEL_JS.read_text(encoding="utf-8")
+
+
 def test_js_has_no_external_urls():
     source = PANEL_JS.read_text(encoding="utf-8")
     assert "http://" not in source
@@ -75,7 +99,11 @@ async def test_writers_ws_admin_only(hass, hass_ws_client, hass_admin_user):
     await admin_client.send_json_auto_id({"type": "home_kiosk/writers"})
     resp = await admin_client.receive_json()
     assert resp["success"] is True
-    assert resp["result"] == {"user_ids": ["u-writer"], "tv_user_id": None}
+    assert resp["result"] == {
+        "user_ids": ["u-writer"],
+        "tv_user_id": None,
+        "kiosk_user_id": None,
+    }
 
     other_user = await hass.auth.async_create_user("Guest")
     refresh_token = await hass.auth.async_create_refresh_token(other_user, client_id="test-client")
